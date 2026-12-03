@@ -122,7 +122,78 @@ pub fn main_try(rest: &[String]) -> Result<(), String> {
     run(&cli)
 }
 
+/// Gate mode bookkeeping: snapshot every artifact target before the run and
+/// restore them afterwards, so `--check` never leaves drift in the tree.
+fn artifact_targets(cli: &Cli) -> Vec<PathBuf> {
+    let mut v = vec![cli.out.clone(), cli.typing_out.clone()];
+    for p in [
+        &cli.report,
+        &cli.ticket_out,
+        &cli.jsdoc_out,
+        &cli.roots_out,
+        &cli.align_out,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        v.push(p.clone());
+    }
+    v
+}
+
 pub(crate) fn run(cli: &Cli) -> Result<(), String> {
+    // --check: remember what each target looks like now; after the run we
+    // compare and restore, so a failing check leaves the tree untouched.
+    let snapshots: Vec<(PathBuf, Option<Vec<u8>>)> = if cli.check {
+        artifact_targets(cli)
+            .into_iter()
+            .map(|p| {
+                let cur = std::fs::read(&p).ok();
+                (p, cur)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let outcome = run_inner(cli);
+    if cli.check {
+        let mut drift: Vec<String> = Vec::new();
+        for (path, before) in &snapshots {
+            match (before, std::fs::read(path).ok()) {
+                (Some(b), Some(a)) => {
+                    if &a != b {
+                        drift.push(path.display().to_string());
+                    }
+                    let _ = std::fs::write(path, b);
+                }
+                (None, after) => {
+                    if after.is_some() {
+                        drift.push(format!("{} (newly created)", path.display()));
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+                (Some(b), None) => {
+                    // Existed before, missing after the run: restore and report.
+                    drift.push(format!("{} (deleted by the run)", path.display()));
+                    if let Err(e) = std::fs::write(path, b) {
+                        return Err(format!("restore {}: {e}", path.display()));
+                    }
+                }
+            }
+        }
+        if !drift.is_empty() {
+            return Err(format!(
+                "artifact drift in {} file(s): {}",
+                drift.len(),
+                drift.join(", ")
+            ));
+        }
+        println!("check: all artifacts up to date");
+    }
+    outcome
+}
+
+pub(crate) fn run_inner(cli: &Cli) -> Result<(), String> {
     let cfg =
         js2rust::TranslateConfig::load(&cli.config).map_err(|e| format!("config error: {e}"))?;
     let base_dir = cli

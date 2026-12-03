@@ -46,4 +46,8 @@ pub(crate) struct Cli {
     /// Which stages to run: `a`, `b`, or `ab` (default).
     #[arg(long, default_value = "ab")]
     pub(crate) stage: String,
+    /// Gate mode: regenerate every artifact, compare against the existing
+    /// files and exit non-zero on drift, leaving the originals untouched.
+    #[arg(long)]
+    pub(crate) check: bool,
 }
