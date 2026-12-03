@@ -2,6 +2,7 @@
 name = "js2rust-bridge"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.98"
 description = "Runtime bridge for js2rust-translated code: the JSON value boundary, the four JS string codecs, and the jsrt builtins. Downstream crates depend on this instead of the heavy js2rust translator."
 license = "MIT"
 keywords = ["javascript", "rust", "transpiler", "bridge"]

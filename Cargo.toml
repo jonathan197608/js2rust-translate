@@ -2,6 +2,7 @@
 name = "js2rust"
 version = "0.5.0"
 edition = "2021"
+rust-version = "1.98"
 description = "Build-time JavaScript to Rust translator: parses a JS corpus, type-checks GraphQL projections, and generates compilable Rust handler code plus a compile-time bridge macro crate (js2rust-bridge-macro)."
 license = "MIT"
 keywords = ["javascript", "rust", "transpiler", "codegen", "graphql"]
