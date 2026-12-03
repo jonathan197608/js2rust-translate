@@ -1,0 +1,46 @@
+[package]
+name = "js2rust"
+version = "0.5.0"
+edition = "2021"
+description = "Build-time JavaScript to Rust translator: parses a JS corpus, type-checks GraphQL projections, and generates compilable Rust handler code plus a compile-time bridge macro crate (js2rust-bridge-macro)."
+license = "MIT"
+keywords = ["javascript", "rust", "transpiler", "codegen", "graphql"]
+categories = ["compilers", "development-tools"]
+readme = "README.md"
+
+# Flat layout (js2rust-translate): the library IS the root package, the
+# runtime bridge and the proc-macro bridge sit beside it, and the tooling
+# entry point is the cargo-xtranslate member (NOT published - the corpus
+# project vendors the whole tree as a git subtree and runs it in place).
+# The three libraries keep their crates.io releases.
+[workspace]
+resolver = "2"
+members = [".", "bridge", "bridge-macro", "xtranslate"]
+default-members = [".", "bridge", "bridge-macro"]
+
+[lib]
+name = "js2rust"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+# preserve_order: Value::Object keeps INSERTION order (IndexMap) instead of
+# BTreeMap sorting - matches ES object key order for JSON.parse/stringify
+# round-trips and object literals (see docs/PLAN_next_steps.md S2 audit).
+serde_json = { version = "1.0", features = ["preserve_order"] }
+toml = "0.8"
+walkdir = "2"
+oxc = { version = "0.149", features = ["full"] }
+# N50 corpus auto-restore (`corpus_archive.rs`): deflate streams of the
+# sibling `data.zip`. Already in the tree through oxc (oxc-browserslist), so
+# the lock is unchanged - no new transitive crates.
+miniz_oxide = "0.9"
+# Runtime bridge (host_bridge / rt / host_reg! / PRELUDE_CORE) - the Rhai
+# dependency now lives there; this crate only embeds the prelude text.
+js2rust-bridge = { version = "0.1.0", path = "bridge" }
+# S4: structural framework-code generation - quote builds the token stream
+# (syntax errors impossible by construction), prettyplease renders it.
+syn = { version = "2", features = ["parsing", "full", "visit"] }
+quote = "1"
+proc-macro2 = "1"
+prettyplease = "0.2"

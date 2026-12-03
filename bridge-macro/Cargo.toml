@@ -1,0 +1,47 @@
+# js2rust-bridge-macro — procedural-macro bridge for js2rust.
+#
+# Published to crates.io as `js2rust-bridge-macro`. Dependency direction is
+# strictly one-way: this crate may depend on `js2rust`; `js2rust` must NEVER
+# depend on this crate (that would create a Cargo dependency cycle).
+#
+# Downstream users depend on BOTH crates:
+#   js2rust              — translator library + runtime bridge types
+#   js2rust-bridge-macro — compile-time macros that wire translated output
+#
+# Macros provided:
+#   - bridge!            (P-A2) project-level: wire the offline codegen
+#                        output (manifest-driven module tree + include!)
+#   - #[func] / #[route] (P-A3) single-file: translate one JS file inside
+#                        macro expansion, no offline codegen step needed.
+[package]
+name = "js2rust-bridge-macro"
+version = "0.19.0"
+edition = "2021"
+description = "Procedural macros bridging js2rust-translated JavaScript into Rust at compile time."
+license = "MIT"
+keywords = ["javascript", "rust", "transpiler", "proc-macro", "bridge"]
+categories = ["compilers", "development-tools"]
+readme = "README.md"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+# P-A2: bridge! wiring macro — reads js2rust.toml ([output].dir) and the
+# codegen manifest.json for validation.
+# preserve_order: manifest validation must see the same Value behaviour as
+# the runtime crates (one fact per Value everywhere).
+serde_json = { version = "1.0", features = ["preserve_order"] }
+toml = "0.8"
+# P-A3: single-file translation macros — #[func] / #[route] run the js2rust
+# translator at macro-expansion time. Dependency direction stays one-way
+# (this crate -> js2rust); js2rust must never depend on this crate.
+# The macro only needs the translation API at expansion time — generated
+# code that references the Rhai runtime (rt / host_bridge / PRELUDE_CORE)
+# compiles in the USER's crate, which must depend on `js2rust-bridge`
+# (the dedicated runtime crate). version+path: local dev uses the path,
+# cargo publish resolves the crates.io version.
+js2rust = { version = "0.5.0", path = "..", default-features = false }
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"

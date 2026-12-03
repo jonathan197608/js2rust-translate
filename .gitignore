@@ -1,0 +1,13 @@
+target/
+/.temp/
+/.idea/
+*.exe
+*.pdb
+
+# Local agent workspace (memory/logs) - local only, not for the repo
+/.workbuddy/
+
+# temp logs
+*_n8.log
+build_fix.log
+commit.log

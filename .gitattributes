@@ -1,0 +1,7 @@
+# The codegen emitter writes LF-only files into any generated tree.
+# Pin checkouts to LF so a fresh codegen run does not list phantom
+# "modified" entries (empty diff) under core.autocrlf=true.
+**/src/gen/** text eol=lf
+# Keep this file itself LF on checkout too: a CRLF trailing \r would
+# silently corrupt the pattern lines above.
+.gitattributes text eol=lf

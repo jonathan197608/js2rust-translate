@@ -1,0 +1,826 @@
+# Emitter audit ledger — 发射器审计台账
+#
+# Every builtin dispatch arm in the translator's emitter files must be
+# registered here (gated by the corpus project's emitter_ledger test, both
+# directions). The ledger ties each emitter to its audit kit:
+#
+#   anchor      SEMANTIC_ANCHORS.toml id (ES clause citation).
+#               Empty + status=pending: not audited yet.
+#               "EXEMPT:<why>": deliberately out of the ES-anchor model.
+#   matrix      SEMANTIC_MATRIX_GOLDEN.json element (value-domain audit).
+#   matrix_test audit #[test] fn in semantic_matrix.rs (when the audit is
+#               a test, not a golden cell).
+#   form_test   regression_tests.rs form-pin test (emission shape).
+#   status      audited | pending | exempt
+#
+# status=audited requires anchor + (matrix | matrix_test | form_test).
+# Adding a new builtin arm without registering it fails CI — register it
+# (pending is allowed; it shows up in the ledger test's PENDING report).
+
+# ---------------- Number / global conversion family ----------------
+
+[[emitter]]
+name = "parseInt"
+family = "number"
+anchor = "expr.number.parse_int"
+matrix = "jsrt.misc.parse_int"
+form_test = "parse_int_emission_delegates_to_jsrt"
+status = "audited"
+note = "2026-11-26 batch B: BUG FIXED — delegates to jsrt::misc::parse_int (ES 19.2.4 prefix-parse + NaN sentinel); old emission parse::<i64>().unwrap_or(0) removed"
+
+[[emitter]]
+name = "parseFloat"
+family = "number"
+anchor = "expr.number.parse_float"
+matrix = "jsrt.misc.parse_float"
+form_test = "parse_float_emission_delegates_to_jsrt"
+status = "audited"
+note = "2026-11-26 batch B: prefix-parse gap closed — delegates to jsrt::misc::parse_float (ES 19.2.5); N32 had fixed only the NaN sentinel"
+
+[[emitter]]
+name = "isInteger"
+family = "number"
+anchor = "expr.num.is_integer"
+form_test = "batch_e_number_static_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: i64 true by construction; f64 fract()==0 (NaN false); OptNum is_some"
+
+[[emitter]]
+name = "isFinite"
+family = "number"
+anchor = "expr.num.is_finite"
+form_test = "batch_e_number_static_emission_shapes"
+status = "audited"
+note = "2026-12-01: ES 21.1.2.2 — i64 true; f64 is_finite() (NaN/Inf false); OptNum map_or(false); non-number arg types rejected fail-closed. Added for corpus routes/79.js"
+
+[[emitter]]
+name = "isSafeInteger"
+family = "number"
+anchor = "expr.num.is_safe_integer"
+form_test = "batch_e_number_static_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: |x|<=2^53-1; f64 arm excludes NaN/Inf via is_finite (float-arm pin kept from batch 11)"
+
+[[emitter]]
+name = "isNaN"
+family = "number"
+anchor = "expr.num.is_nan"
+form_test = "batch_e_number_static_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: static Number.isNaN — i64 false, f64 is_nan, OptNum map_or false (undefined is not NaN)"
+
+[[emitter]]
+name = "Number"
+family = "number"
+anchor = "expr.global.number"
+form_test = "batch_e_global_coercion_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: ToNumber via str_to_js_number — BUG FIXED alongside: the helper now trims with the JS TrimString set (U+FEFF stripped, U+0085 kept), unit-pinned in host_bridge; 0x/0b/0o prefix literals registered as unsupported"
+
+[[emitter]]
+name = "String"
+family = "number"
+anchor = "expr.global.string"
+form_test = "batch_e_global_coercion_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: display coercion; registered: a Json object/array renders the empty string (JS renders [object Object] / joined elements)"
+
+# ---------------- JSON family (audited) ----------------
+
+[[emitter]]
+name = "parse"
+family = "json"
+anchor = "expr.json.parse"
+matrix = "emitted.json.parse"
+form_test = ""
+status = "audited"
+
+[[emitter]]
+name = "stringify"
+family = "json"
+anchor = "expr.json.stringify"
+matrix = "emitted.json.stringify"
+form_test = "json_stringify_emission_shape_is_pinned"
+status = "audited"
+note = "key-order divergence closed 2026-11-26 (preserve_order); integral-float-text divergence registered"
+
+# ---------------- new * family (audited) ----------------
+
+[[emitter]]
+name = "Set"
+family = "new"
+anchor = "expr.new.set"
+matrix = "emitted.new.set"
+form_test = "new_set_map_error_emissions_are_pinned"
+status = "audited"
+note = "SameValueZero vs string-coerce dedup divergence registered (value domain unused by corpus)"
+
+[[emitter]]
+name = "Map"
+family = "new"
+anchor = "expr.new.map"
+matrix = "emitted.new.map"
+form_test = "new_set_map_error_emissions_are_pinned"
+status = "audited"
+note = "key stringification divergence registered"
+
+[[emitter]]
+name = "Error"
+family = "new"
+anchor = "expr.new.error"
+matrix = ""
+form_test = "new_set_map_error_emissions_are_pinned"
+status = "audited"
+note = "message-only collapse; no value-domain matrix cell (string passthrough)"
+
+# ---------------- Math family (audited, family anchor) ----------------
+
+[[emitter]]
+name = "abs"
+family = "math"
+anchor = "expr.math.all"
+matrix = ""
+matrix_test = "emitted_math_floor_ceil_abs_sqrt_match_es_domain"
+status = "audited"
+
+[[emitter]]
+name = "ceil"
+family = "math"
+anchor = "expr.math.all"
+matrix = ""
+matrix_test = "emitted_math_floor_ceil_abs_sqrt_match_es_domain"
+status = "audited"
+
+[[emitter]]
+name = "floor"
+family = "math"
+anchor = "expr.math.all"
+matrix = ""
+matrix_test = "emitted_math_floor_ceil_abs_sqrt_match_es_domain"
+status = "audited"
+
+[[emitter]]
+name = "pow"
+family = "math"
+anchor = "expr.math.all"
+matrix = ""
+matrix_test = "emitted_math_pow_range_audit"
+status = "audited"
+note = "pow(NaN,0)=1 vs ES NaN divergence registered"
+
+[[emitter]]
+name = "random"
+family = "math"
+anchor = "expr.math.all"
+matrix = ""
+matrix_test = "bnd_random_f64_stays_in_half_open_unit"
+status = "audited"
+
+[[emitter]]
+name = "round"
+family = "math"
+anchor = "expr.math.all"
+matrix = ""
+matrix_test = "emitted_math_round_half_toward_neg_inf_diverges_from_es"
+status = "audited"
+note = "half-away-from-zero vs ES ties-to-plus-infinity divergence registered"
+
+[[emitter]]
+name = "sqrt"
+family = "math"
+anchor = "expr.math.all"
+matrix = ""
+matrix_test = "emitted_math_floor_ceil_abs_sqrt_match_es_domain"
+status = "audited"
+
+[[emitter]]
+name = "max"
+family = "math"
+anchor = "expr.math.all"
+form_test = "batch_e_math_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: i64 fold via std::cmp::max; registered: args coerce to i64 (NaN propagation / -Infinity no-arg identity not modeled)"
+
+[[emitter]]
+name = "min"
+family = "math"
+anchor = "expr.math.all"
+form_test = "batch_e_math_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: i64 fold via std::cmp::min; same registered divergences as max"
+
+[[emitter]]
+name = "sin"
+family = "math"
+anchor = "expr.math.all"
+form_test = "batch_e_math_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: f64::sin; 2026-11-29 G1: the OptNum arm now REJECTS (fail-closed) - the old `x.unwrap_or(0) as f64.sin()` shape was invalid Rust, and unwrap_or(0) would turn JS NaN into 0.0; pinned by math_trig_rejects_optional_numeric_argument"
+
+[[emitter]]
+name = "cos"
+family = "math"
+anchor = "expr.math.all"
+form_test = "batch_e_math_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: f64::cos; same OptNum-arm fail-closed rejection as sin"
+
+[[emitter]]
+name = "asin"
+family = "math"
+anchor = "expr.math.all"
+form_test = "batch_e_math_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: f64::asin; same OptNum-arm fail-closed rejection as sin"
+
+# ---------------- Date method family (audited via jsrt.date.*) ----------------
+
+[[emitter]]
+name = "getTime"
+family = "date_method"
+anchor = "jsrt.date.component_get"
+matrix = "jsrt.date.milli"
+status = "audited"
+note = "epoch identity on i64 model; getters share the jsrt.date family rows"
+
+[[emitter]]
+name = "getDate"
+family = "date_method"
+anchor = "jsrt.date.day"
+matrix = "jsrt.date.day"
+status = "audited"
+
+[[emitter]]
+name = "getDay"
+family = "date_method"
+anchor = "jsrt.date.day_of_week"
+matrix = ""
+matrix_test = "day_of_week_matches_the_calendar"
+status = "audited"
+
+[[emitter]]
+name = "getFullYear"
+family = "date_method"
+anchor = "jsrt.date.year"
+matrix = "jsrt.date.year"
+status = "audited"
+
+[[emitter]]
+name = "getHours"
+family = "date_method"
+anchor = "jsrt.date.hour"
+matrix = "jsrt.date.hour"
+status = "audited"
+
+[[emitter]]
+name = "getMilliseconds"
+family = "date_method"
+anchor = "jsrt.date.milli"
+matrix = "jsrt.date.milli"
+status = "audited"
+
+[[emitter]]
+name = "getMinutes"
+family = "date_method"
+anchor = "jsrt.date.minute"
+matrix = "jsrt.date.minute"
+status = "audited"
+note = "2026-11-27 batch E: dedicated runtime anchor + matrix value rows (epoch-zero / after-hour at tz +08:00)"
+
+[[emitter]]
+name = "getSeconds"
+family = "date_method"
+anchor = "jsrt.date.second"
+matrix = "jsrt.date.second"
+status = "audited"
+note = "2026-11-27 batch E: dedicated runtime anchor + matrix value rows (epoch-zero / second-59)"
+
+[[emitter]]
+name = "getMonth"
+family = "date_method"
+anchor = "jsrt.date.month"
+matrix = "jsrt.date.month"
+status = "audited"
+
+[[emitter]]
+name = "setDate"
+family = "date_method"
+anchor = "jsrt.date.set_day"
+matrix = "jsrt.date.set_day"
+status = "audited"
+
+[[emitter]]
+name = "setFullYear"
+family = "date_method"
+anchor = "jsrt.date.set_year"
+matrix = "jsrt.date.set_year"
+status = "audited"
+
+[[emitter]]
+name = "setHours"
+family = "date_method"
+anchor = "jsrt.date.set_hours"
+matrix = "jsrt.date.set_hours"
+status = "audited"
+
+[[emitter]]
+name = "setMinutes"
+family = "date_method"
+anchor = "expr.date.set_minutes,jsrt.date.component_set"
+matrix = "jsrt.date.component_set"
+status = "audited"
+note = "2026-11-27 batch E: component_set keeps hour/second/ms; setMinutes(75) rolls into the next hour (matrix value row)"
+
+[[emitter]]
+name = "setMonth"
+family = "date_method"
+anchor = "jsrt.date.set_month"
+matrix = "jsrt.date.set_month"
+status = "audited"
+
+[[emitter]]
+name = "setSeconds"
+family = "date_method"
+anchor = "expr.date.set_seconds,jsrt.date.component_set"
+matrix = "jsrt.date.component_set"
+status = "audited"
+note = "2026-11-27 batch E: same roll semantics; setSeconds(61) rolls into the next minute (matrix value row)"
+
+[[emitter]]
+name = "toISOString"
+family = "date_method"
+anchor = "jsrt.date.to_iso"
+matrix = "jsrt.date.to_iso"
+status = "audited"
+
+# ---------------- regex/codec delegated methods (audited) ----------------
+
+[[emitter]]
+name = "replace"
+family = "regex_method"
+anchor = "jsrt.regex.replace"
+matrix = "jsrt.regex.replace"
+status = "audited"
+
+[[emitter]]
+name = "split"
+family = "regex_method"
+anchor = "jsrt.regex.split"
+matrix = "jsrt.regex.split"
+status = "audited"
+note = "capture-group interleaving divergence registered"
+
+[[emitter]]
+name = "decodeURIComponent"
+family = "codec"
+anchor = "prelude.decode_uri_component"
+matrix = "prelude.decode_uri_component"
+status = "audited"
+
+[[emitter]]
+name = "encodeURIComponent"
+family = "codec"
+anchor = "prelude.decode_uri_component"
+matrix = "prelude.decode_uri_component"
+status = "audited"
+note = "'encode' matrix element name keeps the prelude row"
+
+# ---------------- String method family (audited 2026-11-27, batch C) ----
+# C1 fixes: indexOf/lastIndexOf now return CHAR-unit offsets (byte offsets
+# sliced the wrong CJK tail); slice(start>end) is empty (no substring swap);
+# trim uses the JS TrimString set. Remaining divergences are registered per
+# row (astral surrogate counting, optional position args, toFixed ties,
+# localeCompare collation, charCodeAt out-of-range NaN, repeat RangeError).
+
+[[emitter]]
+name = "charAt"
+family = "string_method"
+anchor = "expr.str.char_at"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "chars().nth (BMP-exact); astral chars return the scalar vs JS's lone surrogate half (registered)"
+
+[[emitter]]
+name = "charCodeAt"
+family = "string_method"
+anchor = "expr.str.char_code_at"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "out-of-range 0 vs NaN (corpus guards i < length); astral scalar vs surrogate half (registered)"
+
+[[emitter]]
+name = "substring"
+family = "string_method"
+anchor = "expr.str.substring"
+form_test = "string_slice_does_not_swap_bounds"
+status = "audited"
+note = "char bounds, negative->0, start>end swap, to-end sentinel — ES-faithful for BMP"
+
+[[emitter]]
+name = "slice"
+family = "string_method"
+anchor = "expr.str.slice"
+form_test = "string_slice_does_not_swap_bounds"
+status = "audited"
+note = "C1 fix: start>end now EMPTY (old emission swapped) for strings AND arrays; negative-from-end kept"
+
+[[emitter]]
+name = "trim"
+family = "string_method"
+anchor = "expr.str.trim"
+matrix = "jsrt.misc.js_trim"
+form_test = "string_trim_uses_js_whitespace_set"
+status = "audited"
+note = "C1 fix: delegated to jsrt::misc::js_trim — U+FEFF trimmed (str::trim keeps it), U+0085 kept (str::trim strips it)"
+
+[[emitter]]
+name = "startsWith"
+family = "string_method"
+anchor = "expr.str.starts_with"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "str::starts_with; optional position not translated (corpus never passes one)"
+
+[[emitter]]
+name = "starts_with"
+family = "string_method"
+anchor = "expr.str.starts_with"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "internal arm (post-lowering re-dispatch) — same semantics as startsWith"
+
+[[emitter]]
+name = "endsWith"
+family = "string_method"
+anchor = "expr.str.ends_with"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "str::ends_with; optional position not translated"
+
+[[emitter]]
+name = "ends_with"
+family = "string_method"
+anchor = "expr.str.ends_with"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "internal arm (post-lowering re-dispatch) — same semantics as endsWith"
+
+[[emitter]]
+name = "to_lowercase"
+family = "string_method"
+anchor = "expr.str.to_lower"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "internal arm (post-lowering re-dispatch) — str::to_lowercase full mapping"
+
+[[emitter]]
+name = "to_uppercase"
+family = "string_method"
+anchor = "expr.str.to_upper"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "internal arm (post-lowering re-dispatch) — str::to_uppercase full mapping"
+
+[[emitter]]
+name = "replaceAll"
+family = "string_method"
+anchor = "expr.str.replace_all"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "str::replace (all) / replacen (first); $&/$1 pattern expansion not emulated (corpus literals, registered)"
+
+[[emitter]]
+name = "padStart"
+family = "string_method"
+anchor = "expr.str.pad_start"
+form_test = "pad_start_emission_is_fill_width_format"
+status = "audited"
+note = "format! fixed width on char count (BMP-exact); single literal fill char only (corpus 100% \"0\"); astral counts 1 vs 2 (registered)"
+
+[[emitter]]
+name = "repeat"
+family = "string_method"
+anchor = "expr.str.repeat"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "str::repeat on usize count; negative count = huge alloc vs JS RangeError (corpus count non-negative)"
+
+[[emitter]]
+name = "toLowerCase"
+family = "string_method"
+anchor = "expr.str.to_lower"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "str::to_lowercase == JS locale-independent ToLowerCase (İ -> i + combining dot)"
+
+[[emitter]]
+name = "toUpperCase"
+family = "string_method"
+anchor = "expr.str.to_upper"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "str::to_uppercase full mapping (ß -> SS) == JS ToUpperCase"
+
+[[emitter]]
+name = "indexOf"
+family = "string_method"
+anchor = "expr.str.index_of"
+matrix = "jsrt.misc.index_of_units"
+form_test = "string_index_emissions_use_char_units"
+status = "audited"
+note = "C1 fix: char-unit offset via jsrt::misc::index_of_units — byte offsets broke CJK substring arithmetic"
+
+[[emitter]]
+name = "lastIndexOf"
+family = "string_method"
+anchor = "expr.str.last_index_of"
+matrix = "jsrt.misc.last_index_of_units"
+form_test = "string_index_emissions_use_char_units"
+status = "audited"
+note = "C1 fix: char-unit offset via jsrt::misc::last_index_of_units — CJK file paths broke the length-1 comparison"
+
+[[emitter]]
+name = "localeCompare"
+family = "string_method"
+anchor = "expr.str.locale_compare"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "ordinal comparison, sign only — JS ICU collation can differ in order (corpus consumes only the sign, registered)"
+
+[[emitter]]
+name = "toFixed"
+family = "string_method"
+anchor = "expr.num.to_fixed"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "format! on the binary f64; ties-to-even vs ES larger-n on exact halves (0.125.toFixed(2), registered)"
+
+[[emitter]]
+name = "hasOwnProperty"
+family = "string_method"
+anchor = "expr.obj.has_own"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "JSON key presence get(k).is_some(); key coercion to property-key string implemented"
+
+[[emitter]]
+name = "includes"
+family = "string_method"
+anchor = "expr.str.includes"
+form_test = "batch_c_string_family_emission_shapes"
+status = "audited"
+note = "str::contains / slice membership; optional position not translated"
+
+[[emitter]]
+name = "at"
+family = "string_method"
+anchor = "expr.arr.at"
+form_test = "length_and_at_emission_shapes"
+status = "audited"
+note = "array receiver only, literal index; negative-literal form not translated (corpus has none)"
+
+[[emitter]]
+name = "length"
+family = "string_method"
+anchor = "expr.arr.length"
+form_test = "length_and_at_emission_shapes"
+status = "audited"
+note = "array element count; string-instance length via expr.str.length (chars().count(), BMP-exact)"
+
+# ---------------- regex method re-dispatch arms (audited) ----------------
+
+[[emitter]]
+name = "match"
+family = "regex_method"
+anchor = "jsrt.regex.match_all"
+matrix = "jsrt.regex.match_all"
+status = "audited"
+
+[[emitter]]
+name = "regex_match"
+family = "regex_method"
+anchor = "jsrt.regex.exec"
+matrix = "jsrt.regex.exec"
+status = "audited"
+note = "internal arm (gen js/regex.rs method re-dispatch); first-match exec (carries groups + lastIndex advances)"
+
+[[emitter]]
+name = "regex_match_all"
+family = "regex_method"
+anchor = "jsrt.regex.match_all"
+matrix = "jsrt.regex.match_all"
+status = "audited"
+note = "internal arm (gen js/regex.rs method re-dispatch); global whole-match scan, groups dropped (same ladder as s.match(/re/g))"
+
+# ---------------- Array method family (audited 2026-11-27, batch D) -----
+# Registered divergences are per-row; every row's S1 comment at the emitter
+# carries the same clauses. Form pins: batch_d_array_family_emission_shapes.
+
+[[emitter]]
+name = "push"
+family = "array_method"
+anchor = "expr.arr.push"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "statement-position push/extend; expression value (new length) is Unit — every corpus site discards it"
+
+[[emitter]]
+name = "shift"
+family = "array_method"
+anchor = "expr.arr.shift"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "remove(0), empty -> None (undefined)"
+
+[[emitter]]
+name = "unshift"
+family = "array_method"
+anchor = "expr.arr.unshift"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "prepend in argument order, returns the new length"
+
+[[emitter]]
+name = "splice"
+family = "array_method"
+anchor = "expr.arr.splice"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "registered: literal delete-count 1 only, negative index = no-op, removed-slice discarded (Unit) — corpus is splice(i, 1) stmt-position"
+
+[[emitter]]
+name = "join"
+family = "array_method"
+anchor = "expr.arr.join"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "missing separator -> \",\"; VecStr elements are strings by construction; JSON non-string leaves stringify via JSON text (registered)"
+
+[[emitter]]
+name = "sort"
+family = "array_method"
+anchor = "expr.arr.sort"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "sort_by over a clone; date-diff / localeCompare / ternary / numeric comparators, NaN -> Equal; registered: in-place aliasing not modeled, numeric default sort rejected"
+
+[[emitter]]
+name = "concat"
+family = "array_method"
+anchor = "expr.arr.concat"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "new array, one-level flatten; VecStr+VecStr and JsonVec dynamic shapes only (registered)"
+
+[[emitter]]
+name = "find"
+family = "array_method"
+anchor = "expr.arr.find"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "first match, None when absent; element-only callback (index/array tail registered)"
+
+[[emitter]]
+name = "some"
+family = "array_method"
+anchor = "expr.arr.some"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "any(); empty -> false"
+
+[[emitter]]
+name = "every"
+family = "array_method"
+anchor = "expr.arr.every"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "all(); empty -> true"
+
+[[emitter]]
+name = "filter"
+family = "array_method"
+anchor = "expr.arr.filter"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "predicate filter; element-only callback"
+
+[[emitter]]
+name = "findIndex"
+family = "array_method"
+anchor = "expr.arr.find_index"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "position, -1 when absent"
+
+[[emitter]]
+name = "map"
+family = "array_method"
+anchor = "expr.arr.map"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "element-wise transform; index param supported where corpus uses it"
+
+[[emitter]]
+name = "flatMap"
+family = "array_method"
+anchor = "expr.arr.flat_map"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "split-body flatten on JSON-array receivers (corpus ladder: String(d).split(\",\")); a VecStr receiver with a vec-valued body is rejected"
+
+[[emitter]]
+name = "reduce"
+family = "array_method"
+anchor = "expr.arr.reduce"
+form_test = "batch_d_array_family_emission_shapes"
+status = "audited"
+note = "registered: init argument required (no-init reduce rejected); callback index/array tail not bound"
+
+# ---------------- Set/Map method family (partially audited) ----------------
+
+[[emitter]]
+name = "get"
+family = "setmap_method"
+anchor = "expr.setmap.get"
+form_test = "batch_e_setmap_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: StrMap -> Option<String> (missing key undefined), JsonMap -> OptJson; linear find over the entry vec"
+
+[[emitter]]
+name = "set"
+family = "setmap_method"
+anchor = "expr.new.map,expr.setmap.set"
+matrix = "emitted.new.map"
+form_test = "batch_e_setmap_family_emission_shapes"
+status = "audited"
+note = "upsert semantics audited via the new Map constructor row and the family anchor; batch E adds the arm-level anchor + form pin"
+
+[[emitter]]
+name = "has"
+family = "setmap_method"
+anchor = "expr.setmap.has,expr.set.has"
+form_test = "batch_e_setmap_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: Map key test (24.1.3.9) + Set membership (24.2.4.8) on the deduped Vec<String>"
+
+[[emitter]]
+name = "add"
+family = "setmap_method"
+anchor = "expr.setmap.add"
+form_test = "batch_e_setmap_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: push when absent (String identity); the N26 global Set accumulator path is the same membership-dedup shape"
+
+[[emitter]]
+name = "delete"
+family = "setmap_method"
+anchor = "expr.setmap.delete,expr.set.delete"
+form_test = "batch_e_setmap_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: retain(non-matching) for Map (24.1.3.3) and Set (24.2.4.4); the boolean result is not produced (statement-position corpus)"
+
+[[emitter]]
+name = "keys"
+family = "setmap_method"
+anchor = "expr.setmap.keys"
+form_test = "batch_e_setmap_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: key column in insertion order (feeds new Set(..) dedup); Object.keys is a separate audited arm"
+
+[[emitter]]
+name = "values"
+family = "setmap_method"
+anchor = "expr.setmap.values,expr.object.values"
+form_test = "batch_e_setmap_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: Map value column (24.1.3.13) + Object.values static (20.1.2.24) pinned in the same family shape test"
+
+[[emitter]]
+name = "entries"
+family = "setmap_method"
+anchor = "expr.object.entries"
+form_test = "batch_e_setmap_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: Object.entries (20.1.2.5) — [key, value] pairs as 2-element JSON arrays; Map.prototype.entries is not in the corpus"
+
+[[emitter]]
+name = "size"
+family = "setmap_method"
+anchor = "expr.setmap.size"
+form_test = "batch_e_setmap_family_emission_shapes"
+status = "audited"
+note = "2026-11-27 batch E: `.size` property reader in chain.rs -> len() as i64 (ES 24.1.4 / 24.2.5)"
+
+# ---------------- template internals (exempt — not JS builtins) ----------------
+
+[[emitter]]
+name = "route"
+family = "template_internal"
+anchor = "EXEMPT:template-builder suspension slot, not a JS builtin"
+status = "exempt"
+
+[[emitter]]
+name = "delay"
+family = "template_internal"
+anchor = "EXEMPT:template-builder suspension slot, not a JS builtin"
+status = "exempt"

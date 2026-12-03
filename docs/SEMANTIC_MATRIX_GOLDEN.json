@@ -1,0 +1,1257 @@
+[
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "iso-date",
+    "args": [
+      "2026-06-01"
+    ],
+    "expected": 1780272000000
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "iso-t-sep",
+    "args": [
+      "2026-06-01T12:30:45"
+    ],
+    "expected": 1780317045000
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "space-sep",
+    "args": [
+      "2026-06-01 12:30:45"
+    ],
+    "expected": 1780317045000
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "msec-suffix-ignored",
+    "args": [
+      "2026-06-01T12:30:45.678"
+    ],
+    "expected": 1780317045000
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "z-suffix-ignored",
+    "args": [
+      "2026-06-01T12:30:45Z"
+    ],
+    "expected": 1780317045000
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "offset-suffix-ignored",
+    "args": [
+      "2026-06-01T20:00:00.999+08:00"
+    ],
+    "expected": 1780344000000
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "short-form-no-time",
+    "args": [
+      "20260601"
+    ],
+    "expected": 0
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "nonpadded-month-fails",
+    "args": [
+      "2026-6-01"
+    ],
+    "expected": 0
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "pre-1970",
+    "args": [
+      "1969-12-31"
+    ],
+    "expected": -86400000
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "invalid-text",
+    "args": [
+      "bad"
+    ],
+    "expected": 0
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "empty",
+    "args": [
+      ""
+    ],
+    "expected": 0
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "blank-trimmed",
+    "args": [
+      " 2026-06-01 "
+    ],
+    "expected": 1780272000000
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "invalid-day-02-30-rolls",
+    "args": [
+      "2026-02-30"
+    ],
+    "expected": 1772409600000
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "invalid-month-13-rolls",
+    "args": [
+      "2026-13-01"
+    ],
+    "expected": 1798761600000
+  },
+  {
+    "element": "jsrt.date.parse",
+    "cluster": "day-0-prev-month",
+    "args": [
+      "2026-03-00"
+    ],
+    "expected": 1772236800000
+  },
+  {
+    "element": "jsrt.date.to_iso",
+    "cluster": "epoch",
+    "args": [
+      "0"
+    ],
+    "expected": "1970-01-01T00:00:00.000Z"
+  },
+  {
+    "element": "jsrt.date.to_iso",
+    "cluster": "negative-instant",
+    "args": [
+      "-1"
+    ],
+    "expected": "1969-12-31T23:59:59.999Z"
+  },
+  {
+    "element": "jsrt.date.to_iso",
+    "cluster": "leap-day-2024",
+    "args": [
+      "1709164800000"
+    ],
+    "expected": "2024-02-29T00:00:00.000Z"
+  },
+  {
+    "element": "jsrt.date.year",
+    "cluster": "pre-1970",
+    "args": [
+      "-1000",
+      "0"
+    ],
+    "expected": 1969
+  },
+  {
+    "element": "jsrt.date.month",
+    "cluster": "pre-1970",
+    "args": [
+      "-1000",
+      "0"
+    ],
+    "expected": 11
+  },
+  {
+    "element": "jsrt.date.day",
+    "cluster": "pre-1970",
+    "args": [
+      "-1000",
+      "0"
+    ],
+    "expected": 31
+  },
+  {
+    "element": "jsrt.date.year",
+    "cluster": "year-boundary-tz-shift",
+    "args": [
+      "-1000",
+      "28800"
+    ],
+    "expected": 1970
+  },
+  {
+    "element": "jsrt.date.hour",
+    "cluster": "epoch-zero",
+    "args": [
+      "0",
+      "28800"
+    ],
+    "expected": 8
+  },
+  {
+    "element": "jsrt.date.minute",
+    "cluster": "epoch-zero",
+    "args": [
+      "0",
+      "28800"
+    ],
+    "expected": 0
+  },
+  {
+    "element": "jsrt.date.minute",
+    "cluster": "after-hour",
+    "args": [
+      "3600000",
+      "28800"
+    ],
+    "expected": 0
+  },
+  {
+    "element": "jsrt.date.second",
+    "cluster": "epoch-zero",
+    "args": [
+      "0",
+      "28800"
+    ],
+    "expected": 0
+  },
+  {
+    "element": "jsrt.date.second",
+    "cluster": "second-59",
+    "args": [
+      "59000",
+      "0"
+    ],
+    "expected": 59
+  },
+  {
+    "element": "jsrt.date.component_set",
+    "cluster": "set-minutes-roll",
+    "args": [
+      "0",
+      "setMinutes",
+      "75"
+    ],
+    "expected": 4500000
+  },
+  {
+    "element": "jsrt.date.component_set",
+    "cluster": "set-seconds-roll",
+    "args": [
+      "0",
+      "setSeconds",
+      "61"
+    ],
+    "expected": 61000
+  },
+  {
+    "element": "jsrt.date.month",
+    "cluster": "leap-day",
+    "args": [
+      "1709164800000",
+      "28800"
+    ],
+    "expected": 1
+  },
+  {
+    "element": "jsrt.date.day",
+    "cluster": "leap-day",
+    "args": [
+      "1709164800000",
+      "28800"
+    ],
+    "expected": 29
+  },
+  {
+    "element": "jsrt.date.day",
+    "cluster": "month-rollover",
+    "args": [
+      "1709251200000",
+      "28800"
+    ],
+    "expected": 1
+  },
+  {
+    "element": "jsrt.date.milli",
+    "cluster": "sub-second",
+    "args": [
+      "1234",
+      "0"
+    ],
+    "expected": 234
+  },
+  {
+    "element": "jsrt.date.set_month",
+    "cluster": "day-zero-rollover",
+    "args": [
+      "1709164800000",
+      "1",
+      "0",
+      "28800"
+    ],
+    "expected": 1706659200000
+  },
+  {
+    "element": "jsrt.date.set_year",
+    "cluster": "leap-day-into-nonleap",
+    "args": [
+      "1709164800000",
+      "2023",
+      "28800"
+    ],
+    "expected": 1677628800000
+  },
+  {
+    "element": "jsrt.date.set_day",
+    "cluster": "day-zero-rollback-leap",
+    "args": [
+      "1710460800000",
+      "0",
+      "28800"
+    ],
+    "expected": 1709164800000
+  },
+  {
+    "element": "jsrt.date.set_day",
+    "cluster": "day-overflow-rolls",
+    "args": [
+      "1713139200000",
+      "31",
+      "28800"
+    ],
+    "expected": 1714521600000
+  },
+  {
+    "element": "jsrt.date.set_hours",
+    "cluster": "time-of-day-replace",
+    "args": [
+      "1710460800000",
+      "23",
+      "59",
+      "59",
+      "999",
+      "0"
+    ],
+    "expected": 1710547199999
+  },
+  {
+    "element": "jsrt.date.set_hours",
+    "cluster": "hour-24-rolls-day",
+    "args": [
+      "1710460800000",
+      "24",
+      "0",
+      "0",
+      "0",
+      "0"
+    ],
+    "expected": 1710547200000
+  },
+  {
+    "element": "prelude.encode_uri_component",
+    "cluster": "unreserved",
+    "args": [
+      "aZ0-_.!~*'()"
+    ],
+    "expected": "aZ0-_.!~*'()"
+  },
+  {
+    "element": "prelude.encode_uri_component",
+    "cluster": "ascii-text",
+    "args": [
+      "a b&c=d/e?f"
+    ],
+    "expected": "a%20b%26c%3Dd%2Fe%3Ff"
+  },
+  {
+    "element": "prelude.encode_uri_component",
+    "cluster": "cjk-utf8-bytes",
+    "args": [
+      "中"
+    ],
+    "expected": "%E4%B8%AD"
+  },
+  {
+    "element": "prelude.encode_uri_component",
+    "cluster": "percent-encodes-itself",
+    "args": [
+      "100%"
+    ],
+    "expected": "100%25"
+  },
+  {
+    "element": "prelude.encode_uri_component",
+    "cluster": "empty",
+    "args": [
+      ""
+    ],
+    "expected": ""
+  },
+  {
+    "element": "prelude.decode_uri_component",
+    "cluster": "upper-hex",
+    "args": [
+      "%E4%B8%AD"
+    ],
+    "expected": {
+      "Ok": "中"
+    }
+  },
+  {
+    "element": "prelude.decode_uri_component",
+    "cluster": "lower-hex",
+    "args": [
+      "%e4%b8%ad"
+    ],
+    "expected": {
+      "Ok": "中"
+    }
+  },
+  {
+    "element": "prelude.decode_uri_component",
+    "cluster": "truncated-run",
+    "args": [
+      "%E4%B8"
+    ],
+    "expected": {
+      "Err": "URIError: malformed URI sequence"
+    }
+  },
+  {
+    "element": "prelude.decode_uri_component",
+    "cluster": "bare-percent",
+    "args": [
+      "100%"
+    ],
+    "expected": {
+      "Err": "URIError: malformed URI sequence"
+    }
+  },
+  {
+    "element": "prelude.decode_uri_component",
+    "cluster": "nonhex-digits",
+    "args": [
+      "%G1"
+    ],
+    "expected": {
+      "Err": "URIError: malformed URI sequence"
+    }
+  },
+  {
+    "element": "prelude.decode_uri_component",
+    "cluster": "non-utf8-bytes",
+    "args": [
+      "%FF"
+    ],
+    "expected": {
+      "Err": "URIError: malformed URI sequence"
+    }
+  },
+  {
+    "element": "prelude.decode_uri_component",
+    "cluster": "plain",
+    "args": [
+      "plain"
+    ],
+    "expected": {
+      "Ok": "plain"
+    }
+  },
+  {
+    "element": "prelude.decode_uri_component",
+    "cluster": "roundtrip-cjk",
+    "args": [
+      "%E8%AE%A2%E5%8D%95%E7%BC%96%E7%A0%81%20E100%25%26%3F"
+    ],
+    "expected": {
+      "Ok": "订单编码 E100%&?"
+    }
+  },
+  {
+    "element": "prelude.escape",
+    "cluster": "verbatim-set",
+    "args": [
+      "aZ0@*_+-./"
+    ],
+    "expected": "aZ0@*_+-./"
+  },
+  {
+    "element": "prelude.escape",
+    "cluster": "latin1-xx",
+    "args": [
+      "é"
+    ],
+    "expected": "%E9"
+  },
+  {
+    "element": "prelude.escape",
+    "cluster": "bmp-uxxxx",
+    "args": [
+      "中"
+    ],
+    "expected": "%u4E2D"
+  },
+  {
+    "element": "prelude.escape",
+    "cluster": "space",
+    "args": [
+      " "
+    ],
+    "expected": "%20"
+  },
+  {
+    "element": "prelude.unescape",
+    "cluster": "latin1-xx",
+    "args": [
+      "%E9"
+    ],
+    "expected": "é"
+  },
+  {
+    "element": "prelude.unescape",
+    "cluster": "uxxxx",
+    "args": [
+      "%u4E2D"
+    ],
+    "expected": "中"
+  },
+  {
+    "element": "prelude.unescape",
+    "cluster": "mixed-run",
+    "args": [
+      "a%20b%u4E2Dc"
+    ],
+    "expected": "a b中c"
+  },
+  {
+    "element": "prelude.unescape",
+    "cluster": "truncated-ux",
+    "args": [
+      "%u4E2"
+    ],
+    "expected": "%u4E2"
+  },
+  {
+    "element": "prelude.unescape",
+    "cluster": "nonhex",
+    "args": [
+      "%G1"
+    ],
+    "expected": "%G1"
+  },
+  {
+    "element": "prelude.unescape",
+    "cluster": "cjk-encode-then-unescape",
+    "args": [
+      "%E4%B8%AD"
+    ],
+    "expected": "ä¸­"
+  },
+  {
+    "element": "jsrt.regex.test",
+    "cluster": "phone-shape",
+    "args": [
+      "13800138000",
+      "^1[0-9]{10}$"
+    ],
+    "expected": true
+  },
+  {
+    "element": "jsrt.regex.test",
+    "cluster": "invalid-pattern-false",
+    "args": [
+      "anything",
+      "^(unclosed"
+    ],
+    "expected": false
+  },
+  {
+    "element": "jsrt.regex.test",
+    "cluster": "empty-pattern",
+    "args": [
+      "abc",
+      ""
+    ],
+    "expected": true
+  },
+  {
+    "element": "jsrt.regex.captures",
+    "cluster": "with-groups",
+    "args": [
+      "order-12345-x",
+      "order-(\\d+)-(\\w+)"
+    ],
+    "expected": {
+      "Some": [
+        "order-12345-x",
+        "12345",
+        "x"
+      ]
+    }
+  },
+  {
+    "element": "jsrt.regex.captures",
+    "cluster": "alternation-null-group",
+    "args": [
+      "a",
+      "(a)|(b)"
+    ],
+    "expected": {
+      "Some": [
+        "a",
+        "a",
+        null
+      ]
+    }
+  },
+  {
+    "element": "jsrt.regex.captures",
+    "cluster": "lazy-first",
+    "args": [
+      "<a><b>",
+      "<(.*?)>"
+    ],
+    "expected": {
+      "Some": [
+        "<a>",
+        "a"
+      ]
+    }
+  },
+  {
+    "element": "jsrt.regex.captures",
+    "cluster": "greedy-span",
+    "args": [
+      "<a><b>",
+      "<(.*)>"
+    ],
+    "expected": {
+      "Some": [
+        "<a><b>",
+        "a><b"
+      ]
+    }
+  },
+  {
+    "element": "jsrt.regex.captures",
+    "cluster": "no-hit",
+    "args": [
+      "nope",
+      "order-(\\d+)"
+    ],
+    "expected": null
+  },
+  {
+    "element": "jsrt.regex.captures",
+    "cluster": "empty-pattern",
+    "args": [
+      "abc",
+      ""
+    ],
+    "expected": {
+      "Some": [
+        ""
+      ]
+    }
+  },
+  {
+    "element": "jsrt.regex.replace",
+    "cluster": "dollar1",
+    "args": [
+      "ab12cd",
+      "(\\d+)",
+      "<$1>"
+    ],
+    "expected": "ab<12>cd"
+  },
+  {
+    "element": "jsrt.regex.replace",
+    "cluster": "two-groups-swapped",
+    "args": [
+      "ab12cd34",
+      "(\\d)(\\d)",
+      "[$2$1]"
+    ],
+    "expected": "ab[21]cd[43]"
+  },
+  {
+    "element": "jsrt.regex.replace",
+    "cluster": "no-match",
+    "args": [
+      "no digits",
+      "\\d",
+      "_"
+    ],
+    "expected": "no digits"
+  },
+  {
+    "element": "jsrt.regex.replace",
+    "cluster": "invalid-unchanged",
+    "args": [
+      "a1",
+      "(",
+      "_"
+    ],
+    "expected": "a1"
+  },
+  {
+    "element": "jsrt.regex.split",
+    "cluster": "multi-digit",
+    "args": [
+      "a1b22c",
+      "\\d+"
+    ],
+    "expected": [
+      "a",
+      "b",
+      "c"
+    ]
+  },
+  {
+    "element": "jsrt.regex.split",
+    "cluster": "no-match",
+    "args": [
+      "plain",
+      "\\d+"
+    ],
+    "expected": [
+      "plain"
+    ]
+  },
+  {
+    "element": "jsrt.regex.split",
+    "cluster": "regex-groups-not-interleaved",
+    "args": [
+      "a1b2c",
+      "(\\d)"
+    ],
+    "expected": [
+      "a",
+      "b",
+      "c"
+    ]
+  },
+  {
+    "element": "jsrt.regex.exec",
+    "cluster": "state-slots-multibyte",
+    "args": [
+      "a<span>x</span>中文<span>y</span>",
+      "<span[^>]*>",
+      "0"
+    ],
+    "expected": {
+      "Some": [
+        "<span>",
+        1,
+        7
+      ]
+    }
+  },
+  {
+    "element": "jsrt.regex.exec",
+    "cluster": "zero-width-advances",
+    "args": [
+      "aab",
+      "b*",
+      "0"
+    ],
+    "expected": {
+      "Some": [
+        "",
+        0,
+        1
+      ]
+    }
+  },
+  {
+    "element": "jsrt.regex.exec",
+    "cluster": "negative-lastindex",
+    "args": [
+      "s",
+      "x*",
+      "-1"
+    ],
+    "expected": null
+  },
+  {
+    "element": "jsrt.regex.match_all",
+    "cluster": "global-scan",
+    "args": [
+      "<span>a</span><span>b</span>",
+      "</?span[^>]*>"
+    ],
+    "expected": {
+      "Some": [
+        "<span>",
+        "</span>",
+        "<span>",
+        "</span>"
+      ]
+    }
+  },
+  {
+    "element": "jsrt.regex.match_all",
+    "cluster": "no-hit-none",
+    "args": [
+      "plain",
+      "</?span[^>]*>"
+    ],
+    "expected": null
+  },
+  {
+    "element": "jsrt.misc.js_template_stringify",
+    "cluster": "nested",
+    "args": [
+      {
+        "a": "x\ny",
+        "b": [
+          "s\tt",
+          1,
+          true,
+          null
+        ],
+        "c": {
+          "k": "v"
+        }
+      }
+    ],
+    "expected": {
+      "a": "x\\ny",
+      "b": [
+        "s\\tt",
+        1,
+        true,
+        null
+      ],
+      "c": {
+        "k": "v"
+      }
+    }
+  },
+  {
+    "element": "jsrt.misc.js_template_stringify",
+    "cluster": "empty-string",
+    "args": [
+      ""
+    ],
+    "expected": ""
+  },
+  {
+    "element": "jsrt.misc.parse_int",
+    "cluster": "prefix-junk",
+    "args": [
+      "12abc",
+      "0"
+    ],
+    "expected": 12.0
+  },
+  {
+    "element": "jsrt.misc.parse_int",
+    "cluster": "leading-ws",
+    "args": [
+      "  8",
+      "10"
+    ],
+    "expected": 8.0
+  },
+  {
+    "element": "jsrt.misc.parse_int",
+    "cluster": "sign",
+    "args": [
+      "-7x",
+      "0"
+    ],
+    "expected": -7.0
+  },
+  {
+    "element": "jsrt.misc.parse_int",
+    "cluster": "no-digits-nan",
+    "args": [
+      "abc",
+      "0"
+    ],
+    "expected": null
+  },
+  {
+    "element": "jsrt.misc.parse_int",
+    "cluster": "empty-nan",
+    "args": [
+      "",
+      "0"
+    ],
+    "expected": null
+  },
+  {
+    "element": "jsrt.misc.parse_int",
+    "cluster": "hex-auto-radix",
+    "args": [
+      "0x10",
+      "0"
+    ],
+    "expected": 16.0
+  },
+  {
+    "element": "jsrt.misc.parse_int",
+    "cluster": "hex-prefix-radix10",
+    "args": [
+      "0x10",
+      "10"
+    ],
+    "expected": 0.0
+  },
+  {
+    "element": "jsrt.misc.parse_int",
+    "cluster": "zero-literal",
+    "args": [
+      "0",
+      "0"
+    ],
+    "expected": 0.0
+  },
+  {
+    "element": "jsrt.misc.parse_float",
+    "cluster": "prefix-junk",
+    "args": [
+      "1.5元"
+    ],
+    "expected": 1.5
+  },
+  {
+    "element": "jsrt.misc.parse_float",
+    "cluster": "leading-ws",
+    "args": [
+      "  1.5"
+    ],
+    "expected": 1.5
+  },
+  {
+    "element": "jsrt.misc.parse_float",
+    "cluster": "exponent",
+    "args": [
+      "1.5e2abc"
+    ],
+    "expected": 150.0
+  },
+  {
+    "element": "jsrt.misc.parse_float",
+    "cluster": "no-digits-nan",
+    "args": [
+      "abc"
+    ],
+    "expected": null
+  },
+  {
+    "element": "jsrt.misc.parse_float",
+    "cluster": "integral",
+    "args": [
+      "42"
+    ],
+    "expected": 42.0
+  },
+  {
+    "element": "jsrt.misc.index_of_units",
+    "cluster": "ascii-hit",
+    "args": [
+      "abcXdef",
+      "X"
+    ],
+    "expected": 3
+  },
+  {
+    "element": "jsrt.misc.index_of_units",
+    "cluster": "cjk-hit",
+    "args": [
+      "中文X文",
+      "X"
+    ],
+    "expected": 2
+  },
+  {
+    "element": "jsrt.misc.index_of_units",
+    "cluster": "cjk-needle",
+    "args": [
+      "张三李四",
+      "李四"
+    ],
+    "expected": 2
+  },
+  {
+    "element": "jsrt.misc.index_of_units",
+    "cluster": "absent",
+    "args": [
+      "abc",
+      "z"
+    ],
+    "expected": -1
+  },
+  {
+    "element": "jsrt.misc.index_of_units",
+    "cluster": "empty-needle",
+    "args": [
+      "abc",
+      ""
+    ],
+    "expected": 0
+  },
+  {
+    "element": "jsrt.misc.last_index_of_units",
+    "cluster": "ascii-last",
+    "args": [
+      "a.b.c",
+      "."
+    ],
+    "expected": 3
+  },
+  {
+    "element": "jsrt.misc.last_index_of_units",
+    "cluster": "cjk-last",
+    "args": [
+      "中.文.字",
+      "."
+    ],
+    "expected": 3
+  },
+  {
+    "element": "jsrt.misc.last_index_of_units",
+    "cluster": "absent",
+    "args": [
+      "abc",
+      "."
+    ],
+    "expected": -1
+  },
+  {
+    "element": "jsrt.misc.js_trim",
+    "cluster": "spaces",
+    "args": [
+      "  x  "
+    ],
+    "expected": "x"
+  },
+  {
+    "element": "jsrt.misc.js_trim",
+    "cluster": "bom-trimmed",
+    "args": [
+      "﻿x"
+    ],
+    "expected": "x"
+  },
+  {
+    "element": "jsrt.misc.js_trim",
+    "cluster": "u0085-kept",
+    "args": [
+      "x"
+    ],
+    "expected": "x"
+  },
+  {
+    "element": "jsrt.misc.js_trim",
+    "cluster": "cjk-inner",
+    "args": [
+      "  中  "
+    ],
+    "expected": "中"
+  },
+  {
+    "element": "jsrt.misc.js_template_stringify",
+    "cluster": "number-leaf",
+    "args": [
+      12
+    ],
+    "expected": 12
+  },
+  {
+    "element": "emitted.json.parse",
+    "cluster": "object",
+    "args": [
+      "{\"a\":1}"
+    ],
+    "expected": {
+      "a": 1
+    }
+  },
+  {
+    "element": "emitted.json.parse",
+    "cluster": "scalar-str",
+    "args": [
+      "\"s\""
+    ],
+    "expected": "s"
+  },
+  {
+    "element": "emitted.json.parse",
+    "cluster": "malformed-fold-null",
+    "args": [
+      "{oops"
+    ],
+    "expected": null
+  },
+  {
+    "element": "emitted.json.parse",
+    "cluster": "overflow-1e400-fold-null",
+    "args": [
+      "1e400"
+    ],
+    "expected": null
+  },
+  {
+    "element": "emitted.json.parse",
+    "cluster": "leading-blank-ok",
+    "args": [
+      "  {\"a\":1} "
+    ],
+    "expected": {
+      "a": 1
+    }
+  },
+  {
+    "element": "emitted.json.parse",
+    "cluster": "malformed-syntaxerror",
+    "args": [
+      "{oops"
+    ],
+    "expected": null
+  },
+  {
+    "element": "emitted.json.stringify",
+    "cluster": "object",
+    "args": [
+      {
+        "a": 1
+      }
+    ],
+    "expected": "{\"a\":1}"
+  },
+  {
+    "element": "emitted.json.stringify",
+    "cluster": "scalar-str",
+    "args": [
+      "s"
+    ],
+    "expected": "\"s\""
+  },
+  {
+    "element": "emitted.json.stringify",
+    "cluster": "nested",
+    "args": [
+      {
+        "a": [
+          1,
+          {
+            "b": null
+          }
+        ]
+      }
+    ],
+    "expected": "{\"a\":[1,{\"b\":null}]}"
+  },
+  {
+    "element": "emitted.json.stringify",
+    "cluster": "control-char",
+    "args": [
+      "\u0001"
+    ],
+    "expected": "\"\\u0001\""
+  },
+  {
+    "element": "emitted.json.stringify",
+    "cluster": "cjk",
+    "args": [
+      "中文"
+    ],
+    "expected": "\"中文\""
+  },
+  {
+    "element": "emitted.json.stringify",
+    "cluster": "key-order-insertion",
+    "args": [
+      {
+        "b": 1,
+        "a": 2
+      }
+    ],
+    "expected": "{\"b\":1,\"a\":2}"
+  },
+  {
+    "element": "emitted.json.stringify",
+    "cluster": "integral-float-text",
+    "args": [
+      1.0
+    ],
+    "expected": "1.0"
+  },
+  {
+    "element": "emitted.new.set",
+    "cluster": "string-order",
+    "args": [
+      [
+        "b",
+        "a",
+        "b"
+      ]
+    ],
+    "expected": [
+      "b",
+      "a"
+    ]
+  },
+  {
+    "element": "emitted.new.set",
+    "cluster": "mixed-types-collapse",
+    "args": [
+      [
+        1,
+        "1",
+        2
+      ]
+    ],
+    "expected": [
+      "",
+      "1"
+    ]
+  },
+  {
+    "element": "emitted.new.map",
+    "cluster": "string-upsert",
+    "args": [
+      [
+        [
+          "k",
+          "v1"
+        ],
+        [
+          "k",
+          "v2"
+        ]
+      ]
+    ],
+    "expected": [
+      [
+        "k",
+        "v2"
+      ]
+    ]
+  },
+  {
+    "element": "emitted.new.map",
+    "cluster": "numeric-and-string-key-collapse",
+    "args": [
+      [
+        [
+          1,
+          "a"
+        ],
+        [
+          "1",
+          "b"
+        ]
+      ]
+    ],
+    "expected": [
+      [
+        "1",
+        "b"
+      ]
+    ]
+  }
+]

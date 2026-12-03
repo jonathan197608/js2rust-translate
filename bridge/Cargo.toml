@@ -1,0 +1,29 @@
+[package]
+name = "js2rust-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "Runtime bridge for js2rust-translated code: the JSON value boundary, the four JS string codecs, and the jsrt builtins. Downstream crates depend on this instead of the heavy js2rust translator."
+license = "MIT"
+keywords = ["javascript", "rust", "transpiler", "bridge"]
+categories = ["compilers", "development-tools"]
+readme = "README.md"
+
+[lib]
+name = "js2rust_bridge"
+path = "src/lib.rs"
+
+[dependencies]
+# Runtime-only crate: the translator (oxc/syn/quote/...) stays in `js2rust`.
+# tokio is intentionally NOT a dependency — the `host_reg_tag!` macro expands
+# `::tokio::task::block_in_place` inside the CONSUMING crate, which therefore
+# declares its own tokio dependency.
+#
+# `rhai` is gone (2026-10-20, DESIGN_drop_rhai_dynamic P1): the Host ABI speaks
+# `serde_json::Value` end to end and nothing evaluates a script. The generated
+# code no longer names a single `rhai` type.
+regex = "1"
+serde = "1"
+# preserve_order: the RUNTIME Value::Object keeps insertion order — JSON.parse
+# feeds JSON.stringify back the textual key order, exactly like ES 25.5.2/25.5.4
+# (the translator's emitted Map::new()/insert chain keeps literal order too).
+serde_json = { version = "1.0", features = ["preserve_order"] }

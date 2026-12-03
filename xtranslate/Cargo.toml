@@ -1,0 +1,24 @@
+[package]
+name = "cargo-xtranslate"
+version = "0.5.0"
+edition = "2021"
+description = "`cargo xtranslate` — inference and codegen subcommands driving JS corpus repair and translation (vendored, not published)."
+license = "MIT"
+publish = false
+
+# One directory per subcommand: infer / codegen / init / survey / expand
+# each own their sources under src/<name>/, with main.rs doing argv
+# normalisation and dispatch only.
+[lib]
+name = "cargo_xtranslate"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cargo-xtranslate"
+path = "src/main.rs"
+
+[dependencies]
+js2rust = { version = "0.5.0", path = ".." }
+clap = { version = "4", features = ["derive"] }
+oxc = { version = "0.149", features = ["full"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
