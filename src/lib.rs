@@ -21,6 +21,14 @@
 //! this library - no logic is duplicated. A corpus crate's `build.rs` calls
 //! [`build_support::run`] for the incremental regeneration driver.
 
+// Edition 2024 turned `clippy::collapsible_if` into a let-chain nag over most
+// of the translator (~175 sites, mechanically foldable but behaviour-neutral).
+// The rewrite would dwarf every feature diff without making the emission
+// easier to audit, so the lint is silenced once here (the project's convention
+// is crate-root allows only). Revisit as a standalone mechanical commit if the
+// nested style ever gets in the way.
+#![allow(clippy::collapsible_if)]
+
 pub mod build_support;
 pub mod config;
 pub mod corpus_archive;
@@ -51,15 +59,15 @@ pub use gate::{FileGateResult, GateChecker};
 pub use host_table::switch_lib_emit;
 pub use js_parser::JsFileInfo;
 pub use pipeline::{
-    translate_all, translate_all_with_base, translate_lib_layer, LibModule, PassingFile,
+    LibModule, PassingFile, translate_all, translate_all_with_base, translate_lib_layer,
 };
 pub use projection::{
-    expand_selection, sanitize_struct_name, ProjectionNode, RustCodegen, Selection, SelectionParser,
+    ProjectionNode, RustCodegen, Selection, SelectionParser, expand_selection, sanitize_struct_name,
 };
 pub use report::ScanReport;
 pub use rust_translator::{
-    handler_fn_name, translate_func_fn, translate_route_fn, TranslateError, TranslateOutcome,
+    TranslateError, TranslateOutcome, handler_fn_name, translate_func_fn, translate_route_fn,
 };
 pub use schema_parser::{Schema, SchemaParser};
-pub use single_file::{translate_single_file, SingleFileOutcome};
-pub use symbol_table::{build as build_symbol_table, SymbolTable};
+pub use single_file::{SingleFileOutcome, translate_single_file};
+pub use symbol_table::{SymbolTable, build as build_symbol_table};

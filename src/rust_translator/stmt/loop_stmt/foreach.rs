@@ -26,7 +26,7 @@ pub(in crate::rust_translator::stmt) fn translate_iter_callback(
             return Err(TranslateError::unsupported(
                 "iter_callback_order_form",
                 "arg 0 must be the projection identifier",
-            ))
+            ));
         }
     };
     // Arg 0: the raw order JSON. Two binding shapes carry it: the entry's
@@ -52,7 +52,7 @@ pub(in crate::rust_translator::stmt) fn translate_iter_callback(
                     order_name,
                     scope.lookup(&order_name)
                 ),
-            ))
+            ));
         }
     };
 
@@ -68,7 +68,7 @@ pub(in crate::rust_translator::stmt) fn translate_iter_callback(
             return Err(TranslateError::unsupported(
                 "iter_callback_cb_form",
                 "callback must be a non-async arrow function",
-            ))
+            ));
         }
     };
     let cb_params = &arrow.params.items;
@@ -139,11 +139,7 @@ pub(in crate::rust_translator::stmt) fn translate_iter_callback(
                         _ => return None,
                     }
                 }
-                if out.is_empty() {
-                    None
-                } else {
-                    Some(out)
-                }
+                if out.is_empty() { None } else { Some(out) }
             }
             _ => None,
         }
@@ -159,7 +155,7 @@ pub(in crate::rust_translator::stmt) fn translate_iter_callback(
                 return Err(TranslateError::unsupported(
                     "iter_callback_phone_types",
                     "phoneTypes must be a non-empty string-literal array",
-                ))
+                ));
             }
         }
     }
@@ -170,7 +166,7 @@ pub(in crate::rust_translator::stmt) fn translate_iter_callback(
                 return Err(TranslateError::unsupported(
                     "iter_callback_order_types",
                     "orderTypes must be a non-empty string-literal array",
-                ))
+                ));
             }
         }
     }
@@ -381,7 +377,7 @@ pub(in crate::rust_translator::stmt) fn translate_call_foreach_stmt(
             return Err(TranslateError::unsupported(
                 "forEach_arg_form",
                 "argument is not a sync arrow function",
-            ))
+            ));
         }
     };
     let items = &arrow.params.items;
@@ -682,7 +678,7 @@ pub(in crate::rust_translator::stmt) fn translate_list_foreach_stmt(
             return Err(TranslateError::unsupported(
                 "forEach_arg_form",
                 "argument is not a sync arrow function",
-            ))
+            ));
         }
     };
     let items = &arrow.params.items;
@@ -784,7 +780,7 @@ pub(in crate::rust_translator::stmt) fn translate_struct_foreach_stmt(
             return Err(TranslateError::unsupported(
                 "forEach_arg_form",
                 "argument is not a sync arrow function",
-            ))
+            ));
         }
     };
     let items = &arrow.params.items;
@@ -891,7 +887,7 @@ pub(in crate::rust_translator::stmt) fn translate_json_foreach_stmt(
             return Err(TranslateError::unsupported(
                 "json_forEach_callee",
                 "callee is not a member expression",
-            ))
+            ));
         }
     };
     let recv_expr = &callee.object;
@@ -913,7 +909,7 @@ pub(in crate::rust_translator::stmt) fn translate_json_foreach_stmt(
             return Err(TranslateError::unsupported(
                 "json_forEach_arg_form",
                 "argument is not a sync arrow function",
-            ))
+            ));
         }
     };
 
@@ -994,7 +990,7 @@ pub(in crate::rust_translator::stmt) fn translate_json_foreach_stmt(
                 return Err(TranslateError::unsupported(
                     "json_forEach_chain",
                     "unsupported chain element",
-                ))
+                ));
             }
         }
     };
@@ -1008,7 +1004,7 @@ pub(in crate::rust_translator::stmt) fn translate_json_foreach_stmt(
             return Err(TranslateError::unsupported(
                 "json_forEach_root_kind",
                 format!("root `{}` is not a JsonValue", root_name),
-            ))
+            ));
         }
     }
 

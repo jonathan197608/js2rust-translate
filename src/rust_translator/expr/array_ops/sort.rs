@@ -68,7 +68,7 @@ pub(in crate::rust_translator::expr) fn translate_vec_sort(
                     expr_variant_name(arg),
                     snippet(ctx, arg)
                 ),
-            ))
+            ));
         }
     };
     // Two identifier comparator params, shared by every receiver arm.
@@ -273,11 +273,7 @@ pub(in crate::rust_translator::expr) fn rust_field_path(
         out.push(found.rust_name.clone());
         nodes = &found.children;
     }
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+    if out.is_empty() { None } else { Some(out) }
 }
 
 /// Recognize the JS comparator ternary `a.x OP b.x ? 1 : -1` (either

@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+### Toolchain
+
+- **Edition 2024** for every member (root, `jsrt`, `bridge`, `bridge-macro`,
+  `xtranslate`).
+- **MSRV 1.96** for every member — the floor the parser dependency
+  (`oxc 0.149`) declares, so it is also the highest honest "unified" value
+  shared with `js2rust-predicate` (1.89 cannot resolve `oxc`).
+- New CI `msrv` job at 1.96 (fmt / clippy `-D warnings` / test): the declared
+  floor is now executed, not just written down.
+- Edition-2024 fallout kept minimal and behaviour-neutral: 8 redundant `ref`
+  bindings dropped in `rust_translator/expr/chain.rs`; one genuinely
+  collapsible `if` folded (bridge `prelude_native`); the remaining
+  `collapsible_if` let-chain nag is silenced at the two crate roots
+  (`#![allow(clippy::collapsible_if)]`, documented) so the emission diff
+  stays reviewable. `nonminimal_bool` fixes for 1.96's clippy (De Morgan in
+  `stmt/core.rs`, an explicit allow on the fixture file
+  `tests/local_var_inference.rs`, where `!false` is corpus-shaped on purpose).
+
+### Release plumbing
+
+- New `publish.yml`: tag `v<root version>` publishes in dependency order
+  `js2rust-jsrt → js2rust-bridge → js2rust → js2rust-bridge-macro`, skipping
+  any version already on crates.io (safe to re-run). The token lives in the
+  `cargo` environment, so the job declares `environment: cargo`.
+
+### Verified
+
+- `xtranslate infer --stage b` still byte-identical (md5
+  `f29f59d6b662e013666809c7949555bf`); `xtranslate codegen` unchanged (the
+  single expected delta in the reference corpus stays the known desensitised
+  emission line).
+- 428 tests green and clippy `-D warnings` clean on both 1.98.1 and 1.96.
+
 ## js2rust-jsrt 0.1.0 / js2rust-bridge 0.1.1 (2026-12-04)
 
 ### jsrt is its own crate

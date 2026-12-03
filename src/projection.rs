@@ -1120,7 +1120,9 @@ type Facet {
 
         // Root struct
         assert!(code.contains("pub struct OrderProjection"));
-        assert!(code.contains("pub myself: Option<FacetCreateAtInterfaceAccountAgentSubjectEntity"));
+        assert!(
+            code.contains("pub myself: Option<FacetCreateAtInterfaceAccountAgentSubjectEntity")
+        );
         assert!(code.contains("pub master: Option<FacetPhoneAccessOrderType"));
 
         // Sub-projection structs (deduplicated by content)

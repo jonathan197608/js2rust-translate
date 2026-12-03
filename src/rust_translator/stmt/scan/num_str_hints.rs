@@ -188,7 +188,7 @@ pub(in crate::rust_translator::stmt) fn collect_num_assign(
 /// Function depth is tracked so a `total` in one nested fn does not
 /// promote an unrelated `total` at another depth.
 pub(crate) fn scan_float_var_hints(stmts: &[Statement<'_>]) -> std::collections::HashSet<String> {
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
     use std::collections::HashSet;
 
     struct FloatScan {

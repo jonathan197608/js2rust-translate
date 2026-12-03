@@ -72,7 +72,7 @@ pub(super) fn translate_future_map_decl(
                     return Err(TranslateError::unsupported(
                         "future_map_body",
                         "non-return callback body",
-                    ))
+                    ));
                 }
             }
         };
@@ -118,7 +118,7 @@ pub(super) fn translate_future_map_decl(
             return Err(TranslateError::unsupported(
                 "future_map_recv",
                 format!("receiver: {}", other.name()),
-            ))
+            ));
         }
     };
     let saved = ctx.future_position.replace(true);
@@ -560,7 +560,7 @@ pub(super) fn translate_async_iife_decl(
                 return Err(TranslateError::unsupported(
                     "arrow_iife_body",
                     "non-return statement in arrow body",
-                ))
+                ));
             }
         }
     } else {
@@ -633,7 +633,7 @@ pub(super) fn translate_async_iife_decl(
             return Err(TranslateError::unsupported(
                 "arrow_iife_type",
                 format!("{}: {}", name, v.ty.name()),
-            ))
+            ));
         }
     };
     scope.declare(name, var_kind);

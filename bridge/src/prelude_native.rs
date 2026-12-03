@@ -95,12 +95,12 @@ fn js_unescape(s: &str) -> String {
                 continue;
             }
         }
-        if i + 2 < chars.len() {
-            if let (Some(h), Some(l)) = (chars[i + 1].to_digit(16), chars[i + 2].to_digit(16)) {
-                out.push(char::from_u32(h * 16 + l).unwrap_or('\u{FFFD}'));
-                i += 3;
-                continue;
-            }
+        if i + 2 < chars.len()
+            && let (Some(h), Some(l)) = (chars[i + 1].to_digit(16), chars[i + 2].to_digit(16))
+        {
+            out.push(char::from_u32(h * 16 + l).unwrap_or('\u{FFFD}'));
+            i += 3;
+            continue;
         }
         out.push('%');
         i += 1;

@@ -13,8 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Pinned: the gate must be reproducible. Local development and CI run
-      # the same toolchain; bump this together with rust-version in Cargo.toml.
+      # Pinned: the gate must be reproducible across machines. rust-version is
+      # the published MSRV (1.96, the `oxc` floor); this job is the newest
+      # verified compiler, the `msrv` job below is the oldest.
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.98.1
@@ -40,3 +41,21 @@ jobs:
           # The date module must stay dependency-free (the predicate evaluator
           # consumes default-features = false) and must compile on its MSRV.
           cargo check -p js2rust-jsrt --no-default-features
+
+  # The declared MSRV must actually build, lint and pass the suite — a
+  # rust-version claim that nobody runs is a comment, not a gate.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.96.0"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        run: cargo test --workspace

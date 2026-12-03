@@ -191,7 +191,7 @@ mod tests {
         assert_eq!(m1[0], serde_json::json!("<span>"));
         assert_eq!(m1[n1 - 2], serde_json::json!(1)); // index
         assert_eq!(m1[n1 - 1], serde_json::json!(7)); // lastIndex (chars)
-                                                      // Resume from the previous lastIndex.
+        // Resume from the previous lastIndex.
         let m2 = exec(s, r"<span[^>]*>", m1[n1 - 1].as_i64().unwrap()).expect("second match");
         let n2 = m2.as_array().unwrap().len();
         assert_eq!(m2[0], serde_json::json!("<span>"));

@@ -340,7 +340,7 @@ pub(crate) fn marshal_host_args(
                         return Err(TranslateError::unsupported(
                             "host_call_arg_num",
                             format!("{} arg {}: {}", spec.method, i, v.ty.name()),
-                        ))
+                        ));
                     }
                 }
             }
@@ -352,7 +352,7 @@ pub(crate) fn marshal_host_args(
                         return Err(TranslateError::unsupported(
                             "host_call_arg_bool",
                             format!("{} arg {}: {}", spec.method, i, v.ty.name()),
-                        ))
+                        ));
                     }
                 }
             }
@@ -395,7 +395,7 @@ pub(crate) fn marshal_host_args(
                         return Err(TranslateError::unsupported(
                             "host_call_arg_float",
                             format!("{} arg {}: {}", spec.method, i, v.ty.name()),
-                        ))
+                        ));
                     }
                 }
             }
@@ -451,7 +451,7 @@ pub(crate) fn marshal_host_args(
                         return Err(TranslateError::unsupported(
                             "host_call_arg_json",
                             format!("{} arg {}: {}", spec.method, i, v.ty.name()),
-                        ))
+                        ));
                     }
                 }
             }
@@ -504,7 +504,7 @@ pub(crate) fn marshal_host_args(
                         return Err(TranslateError::unsupported(
                             "host_call_arg_json",
                             format!("{} arg {}: {}", spec.method, i, v.ty.name()),
-                        ))
+                        ));
                     }
                 }
             }
@@ -640,7 +640,7 @@ pub(crate) fn static_json_literal(
                         return Err(TranslateError::unsupported(
                             "json_lit_spread",
                             "spread in object literal",
-                        ))
+                        ));
                     }
                 };
                 let key = match &p.key {
@@ -650,7 +650,7 @@ pub(crate) fn static_json_literal(
                         return Err(TranslateError::unsupported(
                             "json_lit_key",
                             "computed object key",
-                        ))
+                        ));
                     }
                 };
                 let val = static_json_literal(&p.value, ctx)?;
@@ -666,7 +666,7 @@ pub(crate) fn static_json_literal(
                         return Err(TranslateError::unsupported(
                             "json_lit_spread",
                             "spread in array literal",
-                        ))
+                        ));
                     }
                     ArrayExpressionElement::Elision(_) => items.push("null".to_string()),
                     el => {
@@ -746,7 +746,7 @@ pub(super) fn json_value_runtime(
                         return Err(TranslateError::unsupported(
                             "json_lit_runtime_spread",
                             "spread in array literal",
-                        ))
+                        ));
                     }
                     ArrayExpressionElement::Elision(_) => {
                         // Sparse slot: JSON.stringify(undefined slot) -> null.
@@ -789,7 +789,7 @@ pub(super) fn json_value_runtime(
                         return Err(TranslateError::unsupported(
                             "json_lit_runtime_spread",
                             "spread in object literal",
-                        ))
+                        ));
                     }
                 };
                 let key = match &p.key {
@@ -799,7 +799,7 @@ pub(super) fn json_value_runtime(
                         return Err(TranslateError::unsupported(
                             "json_lit_runtime_key",
                             "computed object key",
-                        ))
+                        ));
                     }
                 };
                 let val = json_value_runtime(&p.value, ctx, scope)?;
@@ -934,25 +934,35 @@ pub(super) fn translate_eval_host_call(
                 // `json!` accepts both `String` locals and borrowed `&str`
                 // params (the route `code` binding is `&str` in the header).
                 format!("serde_json::json!({id})"),
-                Some(format!("{id} = {get}.and_then(|v| v.as_str()).unwrap_or(\"\").to_string();")),
+                Some(format!(
+                    "{id} = {get}.and_then(|v| v.as_str()).unwrap_or(\"\").to_string();"
+                )),
             ),
             VarKind::Num => (
                 format!("serde_json::json!({id})"),
-                Some(format!("{id} = {get}.and_then(|v| v.as_i64()).unwrap_or(0);")),
+                Some(format!(
+                    "{id} = {get}.and_then(|v| v.as_i64()).unwrap_or(0);"
+                )),
             ),
             VarKind::Float => (
                 format!("serde_json::json!({id})"),
-                Some(format!("{id} = {get}.and_then(|v| v.as_f64()).unwrap_or(0.0);")),
+                Some(format!(
+                    "{id} = {get}.and_then(|v| v.as_f64()).unwrap_or(0.0);"
+                )),
             ),
             VarKind::Bool => (
                 format!("serde_json::Value::Bool({id})"),
-                Some(format!("{id} = {get}.and_then(|v| v.as_bool()).unwrap_or(false);")),
+                Some(format!(
+                    "{id} = {get}.and_then(|v| v.as_bool()).unwrap_or(false);"
+                )),
             ),
             VarKind::OptStr => (
                 format!(
                     "{id}.as_ref().map(|s| serde_json::Value::String(s.clone())).unwrap_or(serde_json::Value::Null)"
                 ),
-                Some(format!("{id} = {get}.and_then(|v| v.as_str()).map(|s| s.to_string());")),
+                Some(format!(
+                    "{id} = {get}.and_then(|v| v.as_str()).map(|s| s.to_string());"
+                )),
             ),
             VarKind::OptNum => (
                 format!("{id}.map(serde_json::Value::from).unwrap_or(serde_json::Value::Null)"),
@@ -1242,7 +1252,7 @@ pub(super) fn translate_await_expr(
                             return Err(TranslateError::unsupported(
                                 "await_local_call_type",
                                 format!("await {}() : {:?}", id.name, kind),
-                            ))
+                            ));
                         }
                     };
                     return Ok(JsValue::new(ctx.rust_name(id.name.as_str()), ty));
@@ -1556,13 +1566,16 @@ pub(super) fn translate_thunk_combinator_call(
                     c = arr.code
                 ),
                 crate::rust_translator::jsvalue::JsType::JsonVec => {
-                    format!("({}).iter().cloned().collect::<Vec<serde_json::Value>>()", arr.code)
+                    format!(
+                        "({}).iter().cloned().collect::<Vec<serde_json::Value>>()",
+                        arr.code
+                    )
                 }
                 _ => {
                     return Err(TranslateError::unsupported(
                         "thunk_combinator_call",
                         format!("array operand: {}", arr.ty.name()),
-                    ))
+                    ));
                 }
             };
             Ok(JsValue::new(
@@ -1598,7 +1611,7 @@ pub(super) fn translate_thunk_combinator_call(
                     return Err(TranslateError::unsupported(
                         "thunk_combinator_call",
                         format!("fix-replace subject: {}", subject.ty.name()),
-                    ))
+                    ));
                 }
             };
             let re = translate_expr(args[1], ctx, scope)?;

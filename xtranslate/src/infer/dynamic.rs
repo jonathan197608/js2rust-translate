@@ -22,7 +22,7 @@ use oxc::span::SourceType;
 
 use js2rust::symbol_table::SymbolTable;
 
-use super::engine::{collect_top_level, resolve_callee_in, CorpusFile, FnNode};
+use super::engine::{CorpusFile, FnNode, collect_top_level, resolve_callee_in};
 
 #[derive(Default)]
 pub struct Boundaries {

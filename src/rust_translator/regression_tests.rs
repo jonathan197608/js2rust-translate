@@ -913,14 +913,29 @@ fn batch_e_setmap_family_emission_shapes() {
         ("let __k =", "Map.set 键槽"),
         ("push((__k, __v))", "Map.set 新键 push"),
         // Map.get：线性 find，缺键 None（JS undefined）
-        (".find(|(k, _)| *k == \"k\".to_string()).map(|(_, v)| v.clone())", "Map.get 线性查找"),
+        (
+            ".find(|(k, _)| *k == \"k\".to_string()).map(|(_, v)| v.clone())",
+            "Map.get 线性查找",
+        ),
         // Map.has：键存在性
-        (".iter().any(|(k, _)| *k == \"k\".to_string())", "Map.has 键测试"),
+        (
+            ".iter().any(|(k, _)| *k == \"k\".to_string())",
+            "Map.has 键测试",
+        ),
         // Map.delete：retain 非匹配项
-        (".retain(|(k, _)| *k != \"k\".to_string())", "Map.delete retain"),
+        (
+            ".retain(|(k, _)| *k != \"k\".to_string())",
+            "Map.delete retain",
+        ),
         // keys / values 两列（插入序）
-        (".iter().map(|(k, _)| k.clone()).collect::<Vec<String>>()", "Map.keys 键列"),
-        (".iter().map(|(_, v)| v.clone()).collect::<Vec<String>>()", "Map.values 值列"),
+        (
+            ".iter().map(|(k, _)| k.clone()).collect::<Vec<String>>()",
+            "Map.keys 键列",
+        ),
+        (
+            ".iter().map(|(_, v)| v.clone()).collect::<Vec<String>>()",
+            "Map.values 值列",
+        ),
         // Set.add：缺席才 push（去重）
         ("if !", "Set.add 去重守卫"),
         (".push(__e);", "Set.add push"),

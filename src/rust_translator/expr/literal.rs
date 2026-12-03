@@ -85,7 +85,7 @@ pub(super) fn translate_array_expr(
                 if let Ok(v) = translate_expr(&spread.argument, ctx, scope) {
                     match v.ty {
                         JsType::StrSet | JsType::VecStr => {
-                            return Ok(JsValue::new(format!("{}.clone()", v.code), JsType::VecStr))
+                            return Ok(JsValue::new(format!("{}.clone()", v.code), JsType::VecStr));
                         }
                         JsType::StrArr | JsType::StrArrRef => {
                             return Ok(JsValue::new(
@@ -94,13 +94,13 @@ pub(super) fn translate_array_expr(
                                     crate::rust_translator::expr::strip_slice_amp(&v.code)
                                 ),
                                 JsType::VecStr,
-                            ))
+                            ));
                         }
                         JsType::OptStrArr => {
                             return Ok(JsValue::new(
                                 format!("{}.unwrap_or_default()", v.code),
                                 JsType::VecStr,
-                            ))
+                            ));
                         }
                         _ => {}
                     }
@@ -508,7 +508,7 @@ pub(super) fn translate_object_expr(
                             return Err(TranslateError::unsupported(
                                 "object_spread_source",
                                 format!("spread of {}", other.name()),
-                            ))
+                            ));
                         }
                     };
                     stmts.push(format!(
@@ -558,7 +558,7 @@ pub(super) fn translate_object_expr(
                                     return Err(TranslateError::unsupported(
                                         "object_computed_key",
                                         format!("key type: {}", kv.ty.name()),
-                                    ))
+                                    ));
                                 }
                             };
                             let v = object_literal_value(&p.value, String::new(), ctx, scope)?;
@@ -584,7 +584,7 @@ pub(super) fn translate_object_expr(
                 return Err(TranslateError::unsupported(
                     "object_spread",
                     "spread in object literal",
-                ))
+                ));
             }
         };
         let key = match &p.key {
@@ -595,7 +595,7 @@ pub(super) fn translate_object_expr(
                 return Err(TranslateError::unsupported(
                     "object_computed_key",
                     snippet(ctx, expr),
-                ))
+                ));
             }
         };
         let val_code = object_literal_value(&p.value, key.clone(), ctx, scope)?;
@@ -670,7 +670,7 @@ pub(super) fn object_literal_value(
                     return Err(TranslateError::unsupported(
                         "object_value_type",
                         format!("{}: {}", key, v.ty.name()),
-                    ))
+                    ));
                 }
             }
         }

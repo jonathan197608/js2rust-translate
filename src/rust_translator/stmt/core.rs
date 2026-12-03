@@ -509,37 +509,38 @@ fn translate_return_stmt(
                 // (a Route passes through, a helper's JSON Value
                 // deserializes into the route struct — the same
                 // rule the plain return uses below).
-                let (val, ty_decl): (String, &'static str) =
-                    if ctx.in_helper.get() || ctx.is_func_entry.get() {
-                        // Batch3 write-through: the captured return rides the
-                        // same `[ret, wb..]` array contract.
-                        let wbs = ctx.writeback_suffix.borrow().clone();
-                        let base = v.to_json_value();
-                        let val = match wbs.filter(|w| !w.is_empty()) {
-                            Some(wbs) => {
-                                let mut elems = vec![base];
-                                elems.extend(wbs.iter().map(|w| format!("{w}.clone()")));
-                                format!("serde_json::Value::Array(vec![{}])", elems.join(", "))
-                            }
-                            None => base,
-                        };
-                        (val, "serde_json::Value")
-                    } else {
-                        match v.ty {
-                            JsType::Struct => (v.code.clone(), "Route"),
-                            JsType::Json => {
-                                let route = crate::host_table::route_struct_name();
-                                (
-                                    format!(
-    "serde_json::from_value::<{route}>({}).unwrap_or_else(|_| {route}::new_route(0, None, false))",
-    v.code
-    ),
-                                    "Route",
-                                )
-                            }
-                            _ => (v.to_json_value(), "serde_json::Value"),
+                let (val, ty_decl): (String, &'static str) = if ctx.in_helper.get()
+                    || ctx.is_func_entry.get()
+                {
+                    // Batch3 write-through: the captured return rides the
+                    // same `[ret, wb..]` array contract.
+                    let wbs = ctx.writeback_suffix.borrow().clone();
+                    let base = v.to_json_value();
+                    let val = match wbs.filter(|w| !w.is_empty()) {
+                        Some(wbs) => {
+                            let mut elems = vec![base];
+                            elems.extend(wbs.iter().map(|w| format!("{w}.clone()")));
+                            format!("serde_json::Value::Array(vec![{}])", elems.join(", "))
                         }
+                        None => base,
                     };
+                    (val, "serde_json::Value")
+                } else {
+                    match v.ty {
+                        JsType::Struct => (v.code.clone(), "Route"),
+                        JsType::Json => {
+                            let route = crate::host_table::route_struct_name();
+                            (
+                                format!(
+                                    "serde_json::from_value::<{route}>({}).unwrap_or_else(|_| {route}::new_route(0, None, false))",
+                                    v.code
+                                ),
+                                "Route",
+                            )
+                        }
+                        _ => (v.to_json_value(), "serde_json::Value"),
+                    }
+                };
                 *ctx.try_ret_type.borrow_mut() = Some(ty_decl);
                 return Ok(format!(
                     "    let __rv = {val};\n    {temp} = Some(__rv);\n    break '{label} Ok(());\n"
@@ -998,7 +999,7 @@ pub(super) fn translate_try(
                         param.span.start,
                         param.span.source_text(ctx.source),
                     ),
-                ))
+                ));
             }
         };
         let rust_name = catch_param_rust_name(&js_name, &handler.body.body, ctx);
@@ -1091,7 +1092,7 @@ fn catch_param_rust_name(js_name: &str, handler_body: &[Statement<'_>], ctx: &Ro
 /// `try_ret_capture`); `others` — escapes that would skip the emitted
 /// finalizer in a way the capture cannot fix (unlabeled break/continue).
 pub(super) fn try_body_escape_kind(stmts: &[Statement<'_>]) -> (bool, bool) {
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct EscapeScan {
         loop_depth: usize,
@@ -1332,7 +1333,7 @@ pub(super) fn translate_try_finally(
                             param.span.start,
                             param.span.source_text(ctx.source),
                         ),
-                    ))
+                    ));
                 }
             };
             let rust_name = catch_param_rust_name(&js_name, &handler.body.body, ctx);
@@ -1403,7 +1404,7 @@ pub(super) fn translate_try_finally(
 /// mis-lower it. Nested functions are separate scopes and are not descended
 /// into (their `return` binds elsewhere).
 pub(super) fn try_body_escapes(stmts: &[Statement<'_>]) -> bool {
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct EscapeScan {
         loop_depth: usize,
@@ -1704,7 +1705,8 @@ pub(super) fn translate_if(
                 // comments once unwound the fn body frame and dropped the
                 // whole file (every const declared at fn level went
                 // unknown).
-                if !(!arm_value && block.body.is_empty()) {
+                // De Morgan: `!(!arm_value && body.is_empty())`.
+                if arm_value || !block.body.is_empty() {
                     out.push_str("    else {\n");
                     scope.push();
                     if arm_value {
@@ -2184,7 +2186,7 @@ pub(super) fn translate_field_extract(
             return Err(TranslateError::unsupported(
                 "field_extract_arg_form",
                 format!("arg 0 must be the identifier `{}`", spec.param_name),
-            ))
+            ));
         }
     };
 

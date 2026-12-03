@@ -77,7 +77,7 @@ pub(super) fn translate_logical(
                     return Ok(JsValue::new(
                         fold_bool_and(&lhs_truthy, &rhs_truthy),
                         JsType::Bool,
-                    ))
+                    ));
                 }
             };
             // JS reads the rhs without consuming it — any non-Copy operand
@@ -163,343 +163,340 @@ fn logical_or(
     //
     // Fallback: both Bool -> boolean || (short-circuit)
     match (&lhs.ty, &rhs.ty) {
-    // N26: `(jsonChain || [..])` in VALUE position — the lhs is a
-    // JSON chain read whose leaf collapsed to a string, but the
-    // rhs is an ARRAY literal (JS default `[]`,
-    // control_address_include `cities = result?.entity_has_86400
-    // || []`). The pair is an ARRAY slot: read the lhs through
-    // its KEPT Value chain (not the string leaf — a `u()` read
-    // would turn the array into a JSON text string and the
-    // downstream for-of would iterate zero elements).
-    (
-    JsType::OptStr | JsType::Str,
-    JsType::Json | JsType::StrArr | JsType::VecStr,
-    ) if matches!(log.right, Expression::ArrayExpression(_))
-    && lhs.json_leaf_truthy.is_some() =>
-    {
-    let keep = lhs.json_leaf_truthy.clone().expect("checked above");
-    let rhs_val = match rhs.ty {
-    // The cast expression is already a slice reference — the template's
-    // old outer `&` re-borrowed it (clippy
-    // needless_borrows_for_generic_args).
-    JsType::StrArr => format!(
-    "serde_json::to_value({} as &[&str]).unwrap_or(serde_json::Value::Null)",
-    rhs.code
-    ),
-    JsType::VecStr => format!(
-    "serde_json::to_value({}).unwrap_or(serde_json::Value::Null)",
-    rhs.value_arg()
-    ),
-    _ => rhs.code.clone(),
-    };
-    Ok(JsValue::new(
-    format!(
-    "(if json_to_js_bool(&({keep})) {{ {keep} }} else {{ {rhs_val} }})"
-    ),
-    JsType::Json,
-    ))
-    }
-    (JsType::OptStr, JsType::Str) => {
-    // rhs may be a `format!`/owned String or a `&'static str`
-    // literal (e.g. `remark || ""`). `.to_string()` is valid on
-    // both, unlike `.clone()` which fails on &str.
-    //
-    // Non-destructive: JS `x || y` reads x without consuming it
-    // (the corpus reuses x afterwards, e.g. 161.js passes
-    // `remark` into newRoute after `remark || ""`). Borrow via
-    // as_ref and keep JS truthy semantics: None or "" -> rhs.
-    // JS only treats "" as falsy in the string case; Option<String>
-    // None is the JS null/undefined case.
-    Ok(JsValue::new(
-    format!(
-    "{}.as_ref().map_or_else(|| {{ {}.to_string() }}, |s| if s.is_empty() {{ {}.to_string() }} else {{ s.to_string() }})",
-    lhs.code, rhs.code, rhs.code
-    ),
-    JsType::Str,
-    ))
-    }
-    (JsType::OptStr, JsType::OptStr) => {
-    // `.clone()` on the LHS too: `Option::or` consumes `self`,
-    // and the lhs is usually a captured local inside a
-    // forEach closure — moving it out of the capture is
-    // E0507 (routes/… `oncePayMethod || item["缴费方式"]`).
-    //
-    // Both arms must be the SAME Option type: a borrow-wise
-    // chain read (`Option<&str>`) next to an owned
-    // `Option<String>` operand would not unify, so the
-    // borrowed side is materialised first. Two borrowed
-    // operands keep the borrow (`Option<&str>.or(..)`).
-    let both_borrowed = lhs.borrowed_str && rhs.borrowed_str;
-    let (lhs_code, rhs_code) = if lhs.borrowed_str == rhs.borrowed_str {
-    (lhs.code, rhs.code)
-    } else if lhs.borrowed_str {
-    (lhs.into_opt_str().code, rhs.code)
-    } else {
-    (lhs.code, rhs.into_opt_str().code)
-    };
-    // `Option<&str>` is Copy: two borrow-wise operands need
-    // no clone at all (`.clone()` there would also trip
-    // clippy::clone_on_copy in the generated code).
-    let out = JsValue::new(
-    if both_borrowed {
-    format!("{}.or({})", lhs_code, rhs_code)
-    } else {
-    format!("{}.clone().or({}.clone())", lhs_code, rhs_code)
-    },
-    JsType::OptStr,
-    );
-    // Two borrow-wise reads keep their borrow, so a chained
-    // `a || b || c` stays `Option<&str>` end to end.
-    Ok(if both_borrowed {
-    out.with_borrowed_str()
-    } else {
-    out
-    })
-    }
-    // `x || null`: JS keeps x when non-empty, else null. The rhs
-    // is a null literal (JsType::Any from NullLiteral) — the
-    // value-producing shape is just `x` filtered to non-empty
-    // (None serializes as null downstream). The bool-fallback
-    // would emit `bool || None` (type mismatch).
-    (JsType::OptStr, JsType::Any) => {
-    let rhs_is_null = matches!(&log.right, Expression::NullLiteral(_));
-    if rhs_is_null {
-    Ok(JsValue::new(
-    format!("{}.filter(|s| !s.is_empty())", lhs.code),
-    JsType::OptStr,
-    ))
-    } else {
-    Err(TranslateError::unsupported(
-    "logical_or_optstr_any",
-    format!("{} || {}", lhs.ty.name(), rhs.ty.name()),
-    ))
-    }
-    }
-    (JsType::OptNum, JsType::Num) => Ok(JsValue::new(
-    format!("{}.unwrap_or({})", lhs.code, rhs.code),
-    JsType::Num,
-    )),
-    (JsType::Str, JsType::Str) => {
-    // Both non-null strings: JS returns lhs if truthy.
-    // `.to_string()` (not `.clone()`) on both arms: the rhs
-    // is often a `&str` literal (`operator || ""`) where
-    // `"".clone()` yields `&str` while the lhs (`String`)
-    // yields `String` — a type mismatch. `.to_string()` is
-    // valid on both `String` and `&str` and always produces
-    // `String`, so both arms agree.
-    Ok(JsValue::new(
-    format!("if !{}.is_empty() {{ {}.to_string() }} else {{ {}.to_string() }}", lhs.code, lhs.code, rhs.code),
-    JsType::Str,
-    ))
-    }
-    // `OptStr || Num` (附件替换.js `file.at || getCurrentTime()`):
-    // JS returns the string when non-empty, else coerces the number
-    // to a string. Result type is Str (template interpolation).
-    (JsType::OptStr, JsType::Num) => Ok(JsValue::new(
-    format!(
-    "{}.map_or_else(|| {{ ({}).to_string() }}, |s| if s.is_empty() {{ ({}).to_string() }} else {{ s.to_string() }})",
-    lhs.opt_str_ref(), rhs.code, rhs.code
-    ),
-    JsType::Str,
-    )),
-    // Boolean-context || (both operands are bool-ish)
-    // Array null-fallback: `(arr || [])` — JS reads "use arr if
-    // non-null else empty array". If lhs is a nullable array and
-    // rhs is an empty array literal, produce a guaranteed-slice
-    // view so `.includes()`/`.length` work without unwrap panics.
-    (JsType::OptStrArr, JsType::StrArr) => Ok(JsValue::new(
-    format!("{}.as_deref().unwrap_or(&[])", lhs.code),
-    JsType::StrArrRef,
-    )),
-    (JsType::OptStrArr, JsType::OptStrArr) => Ok(JsValue::new(
-    format!("{}.as_deref().unwrap_or(&[])", lhs.code),
-    JsType::StrArrRef,
-    )),
-    // Struct-list null-fallback: `order.attr_info?.attr_list || []`
-    // and `(order.monthly?.attr_list || [])`. The list stays a
-    // projection list value (OptList) — filter/find/some on it
-    // handle the None case internally; `[]` never materializes.
-    // Keep the lhs expression and its elem_chain intact — but ONLY
-    // when the lhs actually carried one: a scalar list
-    // (`bk_staff_code_list || []`, 26.js) has no elem_chain, and
-    // attaching an empty one would make for-of reject it as a
-    // struct list.
-    // Struct-list null-fallback: `order.attr_info?.attr_list || []`
-    // and `(order.monthly?.attr_list || [])`. The list stays a
-    // projection list value (OptList) — filter/find/some on it
-    // handle the None case internally; `[]` never materializes.
-    // Keep the lhs expression and its elem_chain intact — but ONLY
-    // when the lhs actually carried one: a scalar list
-    // (`bk_staff_code_list || []`, 26.js) has no elem_chain, and
-    // attaching an empty one would make for-of reject it as a
-    // struct list.
-    (JsType::OptList, JsType::StrArr) | (JsType::OptList, JsType::OptList) => {
-    // A `[T!]!` field is a bare `Vec<T>` — no Option view to
-    // take, so the lhs stays the owned Vec and consumers must
-    // NOT prepend `.as_ref()` / slice-view adapters.
-    let mut v = JsValue::new(lhs.code.clone(), JsType::OptList);
-    if let Some((r, p)) = &lhs.elem_chain {
-    v = v.with_elem_chain(r.clone(), p.clone());
-    }
-    if lhs.non_null_list {
-    return Ok(v.with_non_null_list());
-    }
-    // The fallback returns a SLICE view (`Option<&[T]>`):
-    // marking it lets every consumer tell this apart from the
-    // owned `Option<Vec<T>>` an OptStructList local holds.
-    Ok(v.with_slice_view())
-    }
-    // JsonVec null-fallback: `(uploadFile || [])` on a
-    // Vec<serde_json::Value> local (附件上传.js). JS returns the
-    // lhs when defined (the empty-array `[]` rhs never
-    // materializes for an initialized local); keep the JsonVec
-    // type so `.map(...)`/`.join(...)` chain on it.
-    (JsType::JsonVec, JsType::StrArr) if rhs.code == "&[]" => {
-    Ok(JsValue::new(lhs.code.clone(), JsType::JsonVec))
-    }
-    // JsonValue null-fallback: `(file_list || [])` where
-    // file_list is a JsonValue param (附件替换.js JSDoc
-    // `Array<{...}>`). JS returns the lhs when truthy; in Rust
-    // the Value might be Null (absent) or an array — produce a
-    // guaranteed array Value so `.forEach`/`.map`/`.push(...x)`
-    // work. When lhs is already an array keep it; otherwise use
-    // the empty array.
-    (JsType::Json, JsType::StrArr) if rhs.code == "&[]" => {
-    Ok(JsValue::new(lhs.code.clone(), JsType::Json))
-    }
-    // `vec || []` on a Vec<String> (e.g. route43
-    // `result.results?.map(r => r.strategy_name) || []`): the lhs
-    // already materializes a Vec via `map_or(Vec::new(), ...)`,
-    // so `|| []` is a no-op — keep the Vec so JSON.stringify /
-    // .join / .map chain on it (not a bool).
-    (JsType::VecStr, JsType::StrArr) | (JsType::VecStr, JsType::OptStrArr) => {
-    Ok(JsValue::new(lhs.code.clone(), JsType::VecStr))
-    }
-    // `vec || []` where the lhs materializes a Vec<Option<String>>
-    // (`order.accept_complete_values?.map(item => item.operate_type)
-    // || []`, routes/17.js; same shape in routes/22.js). The empty
-    // array never materializes — keep the Vec so `.length` chains.
-    (JsType::VecOptStr, JsType::StrArr) if rhs.code == "&[]" => {
-    Ok(JsValue::new(lhs.code.clone(), JsType::VecOptStr))
-    }
-    (JsType::StrArrRef, _) => Ok(JsValue::new(
-    fold_bool_or(&lhs_truthy, &rhs_truthy),
-    JsType::Bool,
-    )),
-    // Object null-fallback: `data?.myself || {}` (or
-    // `resp.audit_detail || {}`). The lhs came from
-    // build_json_value_chain, i.e. it has the fixed shape
-    // `X.get(...).and_then(|v| v.as_str()).map(|s| s.to_string())`
-    // — but the runtime value is a JSON object, and the `||`
-    // keeps the VALUE, not a string rendering of it. Convert
-    // the chain back to Value semantics: strip the trailing
-    // string-extraction adapters so we get `Option<&Value>`,
-    // then `cloned().unwrap_or(<rhs>)`. JS truthiness: only
-    // null/undefined/missing fall back; empty object {} is
-    // truthy in JS, but `myself || {}` only reaches the rhs
-    // when the key is absent — matching Option::None here.
-    (JsType::OptStr, JsType::Json) => {
-    // lhs.code ends with: .and_then(|v| v.as_str()).map(|s| s.to_string())
-    const STR_TAIL: &str =
-    ".and_then(|v| v.as_str()).map(|s| s.to_string())";
-    let value_chain = if let Some(prefix) = lhs.code.strip_suffix(STR_TAIL) {
-    // prefix is now `X.get("k")` (Option<&Value>) or
-    // nested `.get().and_then(|v| v.get())` — a
-    // Option<&Value> chain either way.
-    format!("{}.cloned().unwrap_or({})", prefix, rhs.code)
-    } else {
-    // Fallback: lhs is not a JSON chain (a plain
-    // Option<String>) — serialize it back to a Value.
-    format!(
-    "serde_json::to_value({}).ok().filter(|v| !v.is_null() && v != &serde_json::Value::String(\"\".into())).unwrap_or({}.clone())",
-    lhs.value_arg(), rhs.code
-    )
-    };
-    Ok(JsValue::new(value_chain, JsType::Json))
-    }
-    // N48b'': `find-await-block || null` (create_workbench531 queryHouse).
-    // The awaited search lowering yields an OptJson BLOCK; the generic L3
-    // arm below emitted `if ({ block }.is_some()) { to_value(block) } else
-    // { Null }` — unnecessary parentheses around the if condition AND a
-    // DOUBLE evaluation of the awaited block. JS `X || null` on an
-    // Option-typed value IS Option::unwrap_or (X truthy = Some): one
-    // evaluation, no conditional, no parens.
-    (JsType::OptJson, JsType::Any)
-        if matches!(&log.right, Expression::NullLiteral(_))
-            && lhs.code.starts_with('{')
-            && lhs.code.ends_with('}') =>
-    {
-        Ok(JsValue::new(
-            format!("{}.unwrap_or(serde_json::Value::Null)", lhs.code),
-            JsType::Json,
-        ))
-    }
-    // L3 loose typing: value-producing `||` with mismatched
-    // shapes (`count || 0` where count is a JSON/string leaf —
-    // the bool fold would DISCARD the value). Only when neither
-    // side is boolean-ish/unit/route: widen both arms to
-    // serde_json::Value, keeping the JS selection semantics
-    // (lhs when truthy, rhs otherwise).
-    // Lib layer: `<json leaf> || false`. JS returns the field
-    // itself when truthy, false otherwise — keeping the Value
-    // lets the DECLARED lib return type decide: `ret = Bool`
-    // lowers through `lib_return_expr` to
-    // `as_bool().unwrap_or(false)` (a present `false` must not
-    // read as true, which `!is_null()` would do), while
-    // `ret = Json` keeps an array payload (`res.iccids || false`).
-    // Also fires for the OptStr string-leaf chain shape: its
-    // `json_leaf_truthy` carries the kept-Value chain, which is
-    // what the declared return type must see (async.js
-    // `save`: `res?.upsert_order_events || false`).
-    (JsType::Json, JsType::Bool)
-    if ctx.in_lib.get() && rhs.code == "false" =>
-    {
-    Ok(JsValue::new(lhs.code.clone(), JsType::Json))
-    }
-    (JsType::OptStr, JsType::Bool)
-    if ctx.in_lib.get()
-    && rhs.code == "false"
-    && lhs.json_leaf_truthy.is_some() =>
-    {
-    Ok(JsValue::new(
-    lhs.json_leaf_truthy.clone().unwrap(),
-    JsType::Json,
-    ))
-    }
-    _ if !matches!(
-    lhs.ty,
-    JsType::Bool | JsType::Unit | JsType::Struct | JsType::StrArrRef
-    ) && !matches!(
-    rhs.ty,
-    JsType::Bool | JsType::Unit | JsType::Struct | JsType::StrArrRef
-    ) =>
-    {
-    Ok(JsValue::new(
-    format!(
-    "if {} {{ {} }} else {{ {} }}",
-    crate::rust_translator::expr::unwrap_cond_parens(&lhs.truthy()),
-    crate::rust_translator::expr::unwrap_outer_parens(&lhs.to_json_value()),
-    crate::rust_translator::expr::unwrap_outer_parens(&rhs.to_json_value())
-    ),
-    JsType::Json,
-    ))
-    }
-    _ => {
-        // Disjoint-range fold: `x < a || x > b` / `x >= a || x < b` — two
-        // comparison arms on the SAME variable fold to one
-        // `!((min)..=(max)).contains(&x)` (clippy manual_range_contains on
-        // the generated output, util.rs date guards). Exact on the integer
-        // domain (the corpus comparisons all run on i64 locals; JS NaN
-        // cannot occur).
-        if let Some(folded) = fold_disjoint_range(&lhs_truthy, &rhs_truthy) {
-            Ok(JsValue::new(folded, JsType::Bool))
-        } else {
+        // N26: `(jsonChain || [..])` in VALUE position — the lhs is a
+        // JSON chain read whose leaf collapsed to a string, but the
+        // rhs is an ARRAY literal (JS default `[]`,
+        // control_address_include `cities = result?.entity_has_86400
+        // || []`). The pair is an ARRAY slot: read the lhs through
+        // its KEPT Value chain (not the string leaf — a `u()` read
+        // would turn the array into a JSON text string and the
+        // downstream for-of would iterate zero elements).
+        (JsType::OptStr | JsType::Str, JsType::Json | JsType::StrArr | JsType::VecStr)
+            if matches!(log.right, Expression::ArrayExpression(_))
+                && lhs.json_leaf_truthy.is_some() =>
+        {
+            let keep = lhs.json_leaf_truthy.clone().expect("checked above");
+            let rhs_val = match rhs.ty {
+                // The cast expression is already a slice reference — the template's
+                // old outer `&` re-borrowed it (clippy
+                // needless_borrows_for_generic_args).
+                JsType::StrArr => format!(
+                    "serde_json::to_value({} as &[&str]).unwrap_or(serde_json::Value::Null)",
+                    rhs.code
+                ),
+                JsType::VecStr => format!(
+                    "serde_json::to_value({}).unwrap_or(serde_json::Value::Null)",
+                    rhs.value_arg()
+                ),
+                _ => rhs.code.clone(),
+            };
             Ok(JsValue::new(
-                fold_bool_or(&lhs_truthy, &rhs_truthy),
-                JsType::Bool,
+                format!("(if json_to_js_bool(&({keep})) {{ {keep} }} else {{ {rhs_val} }})"),
+                JsType::Json,
             ))
         }
-    }
+        (JsType::OptStr, JsType::Str) => {
+            // rhs may be a `format!`/owned String or a `&'static str`
+            // literal (e.g. `remark || ""`). `.to_string()` is valid on
+            // both, unlike `.clone()` which fails on &str.
+            //
+            // Non-destructive: JS `x || y` reads x without consuming it
+            // (the corpus reuses x afterwards, e.g. 161.js passes
+            // `remark` into newRoute after `remark || ""`). Borrow via
+            // as_ref and keep JS truthy semantics: None or "" -> rhs.
+            // JS only treats "" as falsy in the string case; Option<String>
+            // None is the JS null/undefined case.
+            Ok(JsValue::new(
+                format!(
+                    "{}.as_ref().map_or_else(|| {{ {}.to_string() }}, |s| if s.is_empty() {{ {}.to_string() }} else {{ s.to_string() }})",
+                    lhs.code, rhs.code, rhs.code
+                ),
+                JsType::Str,
+            ))
+        }
+        (JsType::OptStr, JsType::OptStr) => {
+            // `.clone()` on the LHS too: `Option::or` consumes `self`,
+            // and the lhs is usually a captured local inside a
+            // forEach closure — moving it out of the capture is
+            // E0507 (routes/… `oncePayMethod || item["缴费方式"]`).
+            //
+            // Both arms must be the SAME Option type: a borrow-wise
+            // chain read (`Option<&str>`) next to an owned
+            // `Option<String>` operand would not unify, so the
+            // borrowed side is materialised first. Two borrowed
+            // operands keep the borrow (`Option<&str>.or(..)`).
+            let both_borrowed = lhs.borrowed_str && rhs.borrowed_str;
+            let (lhs_code, rhs_code) = if lhs.borrowed_str == rhs.borrowed_str {
+                (lhs.code, rhs.code)
+            } else if lhs.borrowed_str {
+                (lhs.into_opt_str().code, rhs.code)
+            } else {
+                (lhs.code, rhs.into_opt_str().code)
+            };
+            // `Option<&str>` is Copy: two borrow-wise operands need
+            // no clone at all (`.clone()` there would also trip
+            // clippy::clone_on_copy in the generated code).
+            let out = JsValue::new(
+                if both_borrowed {
+                    format!("{}.or({})", lhs_code, rhs_code)
+                } else {
+                    format!("{}.clone().or({}.clone())", lhs_code, rhs_code)
+                },
+                JsType::OptStr,
+            );
+            // Two borrow-wise reads keep their borrow, so a chained
+            // `a || b || c` stays `Option<&str>` end to end.
+            Ok(if both_borrowed {
+                out.with_borrowed_str()
+            } else {
+                out
+            })
+        }
+        // `x || null`: JS keeps x when non-empty, else null. The rhs
+        // is a null literal (JsType::Any from NullLiteral) — the
+        // value-producing shape is just `x` filtered to non-empty
+        // (None serializes as null downstream). The bool-fallback
+        // would emit `bool || None` (type mismatch).
+        (JsType::OptStr, JsType::Any) => {
+            let rhs_is_null = matches!(&log.right, Expression::NullLiteral(_));
+            if rhs_is_null {
+                Ok(JsValue::new(
+                    format!("{}.filter(|s| !s.is_empty())", lhs.code),
+                    JsType::OptStr,
+                ))
+            } else {
+                Err(TranslateError::unsupported(
+                    "logical_or_optstr_any",
+                    format!("{} || {}", lhs.ty.name(), rhs.ty.name()),
+                ))
+            }
+        }
+        (JsType::OptNum, JsType::Num) => Ok(JsValue::new(
+            format!("{}.unwrap_or({})", lhs.code, rhs.code),
+            JsType::Num,
+        )),
+        (JsType::Str, JsType::Str) => {
+            // Both non-null strings: JS returns lhs if truthy.
+            // `.to_string()` (not `.clone()`) on both arms: the rhs
+            // is often a `&str` literal (`operator || ""`) where
+            // `"".clone()` yields `&str` while the lhs (`String`)
+            // yields `String` — a type mismatch. `.to_string()` is
+            // valid on both `String` and `&str` and always produces
+            // `String`, so both arms agree.
+            Ok(JsValue::new(
+                format!(
+                    "if !{}.is_empty() {{ {}.to_string() }} else {{ {}.to_string() }}",
+                    lhs.code, lhs.code, rhs.code
+                ),
+                JsType::Str,
+            ))
+        }
+        // `OptStr || Num` (附件替换.js `file.at || getCurrentTime()`):
+        // JS returns the string when non-empty, else coerces the number
+        // to a string. Result type is Str (template interpolation).
+        (JsType::OptStr, JsType::Num) => Ok(JsValue::new(
+            format!(
+                "{}.map_or_else(|| {{ ({}).to_string() }}, |s| if s.is_empty() {{ ({}).to_string() }} else {{ s.to_string() }})",
+                lhs.opt_str_ref(),
+                rhs.code,
+                rhs.code
+            ),
+            JsType::Str,
+        )),
+        // Boolean-context || (both operands are bool-ish)
+        // Array null-fallback: `(arr || [])` — JS reads "use arr if
+        // non-null else empty array". If lhs is a nullable array and
+        // rhs is an empty array literal, produce a guaranteed-slice
+        // view so `.includes()`/`.length` work without unwrap panics.
+        (JsType::OptStrArr, JsType::StrArr) => Ok(JsValue::new(
+            format!("{}.as_deref().unwrap_or(&[])", lhs.code),
+            JsType::StrArrRef,
+        )),
+        (JsType::OptStrArr, JsType::OptStrArr) => Ok(JsValue::new(
+            format!("{}.as_deref().unwrap_or(&[])", lhs.code),
+            JsType::StrArrRef,
+        )),
+        // Struct-list null-fallback: `order.attr_info?.attr_list || []`
+        // and `(order.monthly?.attr_list || [])`. The list stays a
+        // projection list value (OptList) — filter/find/some on it
+        // handle the None case internally; `[]` never materializes.
+        // Keep the lhs expression and its elem_chain intact — but ONLY
+        // when the lhs actually carried one: a scalar list
+        // (`bk_staff_code_list || []`, 26.js) has no elem_chain, and
+        // attaching an empty one would make for-of reject it as a
+        // struct list.
+        // Struct-list null-fallback: `order.attr_info?.attr_list || []`
+        // and `(order.monthly?.attr_list || [])`. The list stays a
+        // projection list value (OptList) — filter/find/some on it
+        // handle the None case internally; `[]` never materializes.
+        // Keep the lhs expression and its elem_chain intact — but ONLY
+        // when the lhs actually carried one: a scalar list
+        // (`bk_staff_code_list || []`, 26.js) has no elem_chain, and
+        // attaching an empty one would make for-of reject it as a
+        // struct list.
+        (JsType::OptList, JsType::StrArr) | (JsType::OptList, JsType::OptList) => {
+            // A `[T!]!` field is a bare `Vec<T>` — no Option view to
+            // take, so the lhs stays the owned Vec and consumers must
+            // NOT prepend `.as_ref()` / slice-view adapters.
+            let mut v = JsValue::new(lhs.code.clone(), JsType::OptList);
+            if let Some((r, p)) = &lhs.elem_chain {
+                v = v.with_elem_chain(r.clone(), p.clone());
+            }
+            if lhs.non_null_list {
+                return Ok(v.with_non_null_list());
+            }
+            // The fallback returns a SLICE view (`Option<&[T]>`):
+            // marking it lets every consumer tell this apart from the
+            // owned `Option<Vec<T>>` an OptStructList local holds.
+            Ok(v.with_slice_view())
+        }
+        // JsonVec null-fallback: `(uploadFile || [])` on a
+        // Vec<serde_json::Value> local (附件上传.js). JS returns the
+        // lhs when defined (the empty-array `[]` rhs never
+        // materializes for an initialized local); keep the JsonVec
+        // type so `.map(...)`/`.join(...)` chain on it.
+        (JsType::JsonVec, JsType::StrArr) if rhs.code == "&[]" => {
+            Ok(JsValue::new(lhs.code.clone(), JsType::JsonVec))
+        }
+        // JsonValue null-fallback: `(file_list || [])` where
+        // file_list is a JsonValue param (附件替换.js JSDoc
+        // `Array<{...}>`). JS returns the lhs when truthy; in Rust
+        // the Value might be Null (absent) or an array — produce a
+        // guaranteed array Value so `.forEach`/`.map`/`.push(...x)`
+        // work. When lhs is already an array keep it; otherwise use
+        // the empty array.
+        (JsType::Json, JsType::StrArr) if rhs.code == "&[]" => {
+            Ok(JsValue::new(lhs.code.clone(), JsType::Json))
+        }
+        // `vec || []` on a Vec<String> (e.g. route43
+        // `result.results?.map(r => r.strategy_name) || []`): the lhs
+        // already materializes a Vec via `map_or(Vec::new(), ...)`,
+        // so `|| []` is a no-op — keep the Vec so JSON.stringify /
+        // .join / .map chain on it (not a bool).
+        (JsType::VecStr, JsType::StrArr) | (JsType::VecStr, JsType::OptStrArr) => {
+            Ok(JsValue::new(lhs.code.clone(), JsType::VecStr))
+        }
+        // `vec || []` where the lhs materializes a Vec<Option<String>>
+        // (`order.accept_complete_values?.map(item => item.operate_type)
+        // || []`, routes/17.js; same shape in routes/22.js). The empty
+        // array never materializes — keep the Vec so `.length` chains.
+        (JsType::VecOptStr, JsType::StrArr) if rhs.code == "&[]" => {
+            Ok(JsValue::new(lhs.code.clone(), JsType::VecOptStr))
+        }
+        (JsType::StrArrRef, _) => Ok(JsValue::new(
+            fold_bool_or(&lhs_truthy, &rhs_truthy),
+            JsType::Bool,
+        )),
+        // Object null-fallback: `data?.myself || {}` (or
+        // `resp.audit_detail || {}`). The lhs came from
+        // build_json_value_chain, i.e. it has the fixed shape
+        // `X.get(...).and_then(|v| v.as_str()).map(|s| s.to_string())`
+        // — but the runtime value is a JSON object, and the `||`
+        // keeps the VALUE, not a string rendering of it. Convert
+        // the chain back to Value semantics: strip the trailing
+        // string-extraction adapters so we get `Option<&Value>`,
+        // then `cloned().unwrap_or(<rhs>)`. JS truthiness: only
+        // null/undefined/missing fall back; empty object {} is
+        // truthy in JS, but `myself || {}` only reaches the rhs
+        // when the key is absent — matching Option::None here.
+        (JsType::OptStr, JsType::Json) => {
+            // lhs.code ends with: .and_then(|v| v.as_str()).map(|s| s.to_string())
+            const STR_TAIL: &str = ".and_then(|v| v.as_str()).map(|s| s.to_string())";
+            let value_chain = if let Some(prefix) = lhs.code.strip_suffix(STR_TAIL) {
+                // prefix is now `X.get("k")` (Option<&Value>) or
+                // nested `.get().and_then(|v| v.get())` — a
+                // Option<&Value> chain either way.
+                format!("{}.cloned().unwrap_or({})", prefix, rhs.code)
+            } else {
+                // Fallback: lhs is not a JSON chain (a plain
+                // Option<String>) — serialize it back to a Value.
+                format!(
+                    "serde_json::to_value({}).ok().filter(|v| !v.is_null() && v != &serde_json::Value::String(\"\".into())).unwrap_or({}.clone())",
+                    lhs.value_arg(),
+                    rhs.code
+                )
+            };
+            Ok(JsValue::new(value_chain, JsType::Json))
+        }
+        // N48b'': `find-await-block || null` (create_workbench531 queryHouse).
+        // The awaited search lowering yields an OptJson BLOCK; the generic L3
+        // arm below emitted `if ({ block }.is_some()) { to_value(block) } else
+        // { Null }` — unnecessary parentheses around the if condition AND a
+        // DOUBLE evaluation of the awaited block. JS `X || null` on an
+        // Option-typed value IS Option::unwrap_or (X truthy = Some): one
+        // evaluation, no conditional, no parens.
+        (JsType::OptJson, JsType::Any)
+            if matches!(&log.right, Expression::NullLiteral(_))
+                && lhs.code.starts_with('{')
+                && lhs.code.ends_with('}') =>
+        {
+            Ok(JsValue::new(
+                format!("{}.unwrap_or(serde_json::Value::Null)", lhs.code),
+                JsType::Json,
+            ))
+        }
+        // L3 loose typing: value-producing `||` with mismatched
+        // shapes (`count || 0` where count is a JSON/string leaf —
+        // the bool fold would DISCARD the value). Only when neither
+        // side is boolean-ish/unit/route: widen both arms to
+        // serde_json::Value, keeping the JS selection semantics
+        // (lhs when truthy, rhs otherwise).
+        // Lib layer: `<json leaf> || false`. JS returns the field
+        // itself when truthy, false otherwise — keeping the Value
+        // lets the DECLARED lib return type decide: `ret = Bool`
+        // lowers through `lib_return_expr` to
+        // `as_bool().unwrap_or(false)` (a present `false` must not
+        // read as true, which `!is_null()` would do), while
+        // `ret = Json` keeps an array payload (`res.iccids || false`).
+        // Also fires for the OptStr string-leaf chain shape: its
+        // `json_leaf_truthy` carries the kept-Value chain, which is
+        // what the declared return type must see (async.js
+        // `save`: `res?.upsert_order_events || false`).
+        (JsType::Json, JsType::Bool) if ctx.in_lib.get() && rhs.code == "false" => {
+            Ok(JsValue::new(lhs.code.clone(), JsType::Json))
+        }
+        (JsType::OptStr, JsType::Bool)
+            if ctx.in_lib.get() && rhs.code == "false" && lhs.json_leaf_truthy.is_some() =>
+        {
+            Ok(JsValue::new(
+                lhs.json_leaf_truthy.clone().unwrap(),
+                JsType::Json,
+            ))
+        }
+        _ if !matches!(
+            lhs.ty,
+            JsType::Bool | JsType::Unit | JsType::Struct | JsType::StrArrRef
+        ) && !matches!(
+            rhs.ty,
+            JsType::Bool | JsType::Unit | JsType::Struct | JsType::StrArrRef
+        ) =>
+        {
+            Ok(JsValue::new(
+                format!(
+                    "if {} {{ {} }} else {{ {} }}",
+                    crate::rust_translator::expr::unwrap_cond_parens(&lhs.truthy()),
+                    crate::rust_translator::expr::unwrap_outer_parens(&lhs.to_json_value()),
+                    crate::rust_translator::expr::unwrap_outer_parens(&rhs.to_json_value())
+                ),
+                JsType::Json,
+            ))
+        }
+        _ => {
+            // Disjoint-range fold: `x < a || x > b` / `x >= a || x < b` — two
+            // comparison arms on the SAME variable fold to one
+            // `!((min)..=(max)).contains(&x)` (clippy manual_range_contains on
+            // the generated output, util.rs date guards). Exact on the integer
+            // domain (the corpus comparisons all run on i64 locals; JS NaN
+            // cannot occur).
+            if let Some(folded) = fold_disjoint_range(&lhs_truthy, &rhs_truthy) {
+                Ok(JsValue::new(folded, JsType::Bool))
+            } else {
+                Ok(JsValue::new(
+                    fold_bool_or(&lhs_truthy, &rhs_truthy),
+                    JsType::Bool,
+                ))
+            }
+        }
     }
 }
 

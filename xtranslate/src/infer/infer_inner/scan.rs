@@ -451,15 +451,15 @@ pub(super) fn scan_body(
                 continue;
             }
             let root_name = segs.remove(0); // the root value itself is not a schema field
-                                            // `x[].f` — the element marker is not a field name. Strip it and
-                                            // let resolve_path DESCEND through the element type: the
-                                            // projection table records the container as `Vec<Elem>` (or
-                                            // `Option<Vec<Elem>>`), and `descend` unwraps both, so the
-                                            // element's fields resolve exactly like an object's. A resolve
-                                            // hit proves the table really models this path as an array of
-                                            // structs; a miss leaves the slot untouched as always. The
-                                            // EVIDENCE still lands on the original `x[].f` slot — the marker
-                                            // is display/shaper notation, not a different slot.
+            // `x[].f` — the element marker is not a field name. Strip it and
+            // let resolve_path DESCEND through the element type: the
+            // projection table records the container as `Vec<Elem>` (or
+            // `Option<Vec<Elem>>`), and `descend` unwraps both, so the
+            // element's fields resolve exactly like an object's. A resolve
+            // hit proves the table really models this path as an array of
+            // structs; a miss leaves the slot untouched as always. The
+            // EVIDENCE still lands on the original `x[].f` slot — the marker
+            // is display/shaper notation, not a different slot.
             if let Some(last) = segs.last_mut() {
                 if crate::infer::shape::is_builtin_prop(last.trim_end_matches("[]")) {
                     continue;

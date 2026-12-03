@@ -335,10 +335,7 @@ pub(crate) fn lib_return_expr(
             // guard (create_order preAddCustomAge) entirely.
             JsType::Num => format!("{code}.to_string()"),
             JsType::OptStr => format!("{}.unwrap_or_default()", code),
-            JsType::Json => format!(
-                "{}.as_str().map(str::to_string).unwrap_or_default()",
-                code
-            ),
+            JsType::Json => format!("{}.as_str().map(str::to_string).unwrap_or_default()", code),
             _ => return Err(fail("String")),
         },
         LibRetKind::OptStr => match v.ty {
@@ -396,7 +393,7 @@ fn reassigned_param_names(
     fn_decl: &oxc::ast::ast::Function<'_>,
 ) -> std::collections::HashSet<String> {
     use oxc::ast::ast::AssignmentTarget;
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     let mut names: Vec<String> = Vec::new();
     for item in &fn_decl.params.items {
@@ -510,7 +507,7 @@ fn find_fn<'a>(program: &'a oxc::ast::ast::Program<'a>, js_name: &str) -> Option
 /// declared sentinel fails the function rather than guessing.
 fn null_tested_nonnullable_params(fn_decl: &Function<'_>, params: &[LibParam]) -> Vec<String> {
     use oxc::ast::ast::{BinaryOperator, Expression};
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct Scan<'p> {
         params: &'p [LibParam],
@@ -604,13 +601,15 @@ fn sentinel_literal(param: &LibParam, v: &toml::Value) -> Result<String, String>
                 .collect::<Result<Vec<_>, _>>()?
                 .join(", ")
         ),
-        (LibParamTy::OptStr, _) => return Err(mismatch(
-            "declared for an optional param (Option<T> already answers null; drop the sentinel)",
-        )),
+        (LibParamTy::OptStr, _) => {
+            return Err(mismatch(
+                "declared for an optional param (Option<T> already answers null; drop the sentinel)",
+            ));
+        }
         (LibParamTy::Json, _) => {
             return Err(mismatch(
                 "declared for a serde_json::Value param (null is representable; drop the sentinel)",
-            ))
+            ));
         }
         _ => return Err(mismatch("of the wrong TOML type")),
     })
@@ -629,7 +628,7 @@ fn sentinel_literal(param: &LibParam, v: &toml::Value) -> Result<String, String>
 /// method calls (`obj.splice(i, 1)` / `.push` / `.pop` / ...).
 fn lib_body_mutates_param(body: &oxc::ast::ast::FunctionBody<'_>, param: &str) -> bool {
     use oxc::ast::ast::{CallExpression, Expression, SimpleAssignmentTarget, UnaryOperator};
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     fn member_root(e: &Expression) -> Option<String> {
         match e {
@@ -804,7 +803,7 @@ pub fn translate_lib_fn(
                 return TranslateOutcome::Failed(TranslateError::unsupported(
                     "lib_absent_sentinel",
                     format!("`{js_name}`: {e}"),
-                ))
+                ));
             }
             None => unreachable!("name came from sig.params"),
         };

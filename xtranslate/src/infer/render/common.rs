@@ -358,9 +358,11 @@ mod jsdoc_tests {
         let block = "/**\n * @typedef RuleNameEntity\n * @type {object}\n * @property {string} rule_pk\n * @property {array<string>} account_list\n * @property {boolean} ok\n */";
         let (name, props) = jsdoc_typedefs(block).unwrap();
         assert_eq!(name, "RuleNameEntity");
-        assert!(props
-            .iter()
-            .any(|(f, t)| f == "rule_pk" && matches!(t, crate::infer::typing::Ty::Str)));
+        assert!(
+            props
+                .iter()
+                .any(|(f, t)| f == "rule_pk" && matches!(t, crate::infer::typing::Ty::Str))
+        );
         assert!(props.iter().any(|(f, _)| f == "ok"));
         // A block without a name or without readable properties is not a typedef.
         assert!(jsdoc_typedefs("/**\n * @property {string} x\n */").is_none());

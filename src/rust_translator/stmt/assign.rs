@@ -251,10 +251,10 @@ fn assign_plain(
             crate::rust_translator::expr::json_array_source(&assign.right, ctx, scope)?
         {
             return Ok(format!(
-    "    {} = ({}).map(|a| a.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<_>>()).unwrap_or_default();\n",
-    ctx.rust_name(&name),
-    arr
-    ));
+                "    {} = ({}).map(|a| a.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<_>>()).unwrap_or_default();\n",
+                ctx.rust_name(&name),
+                arr
+            ));
         }
     }
     // N26: a `Vec<String>` local assigned a JSON-VALUED expression —
@@ -298,9 +298,9 @@ fn assign_plain(
                 "Vec::new()".to_string()
             } else {
                 format!(
-    "({}).iter().map(|s| serde_json::Value::String((*s).to_string())).collect::<Vec<_>>()",
-    crate::rust_translator::expr::strip_slice_amp(&rhs.code)
-    )
+                    "({}).iter().map(|s| serde_json::Value::String((*s).to_string())).collect::<Vec<_>>()",
+                    crate::rust_translator::expr::strip_slice_amp(&rhs.code)
+                )
             }
         }
         // `custCodes = await func019(...)` — the by-name call
@@ -451,15 +451,13 @@ fn assign_plain(
         // the number from the kept Value chain — coerce_to_i64
         // prefers `keep.as_i64()` (the string extraction would be
         // a runtime lie for a numeric leaf).
-        (Some(VarKind::Num), JsType::OptStr) => {
-            let code = crate::rust_translator::expr::coerce_to_i64(&rhs).ok_or_else(|| {
-                TranslateError::unsupported(
-                    "assign_num_from_leaf",
-                    format!("{} = {}", name, rhs.ty.name()),
-                )
-            })?;
-            code
-        }
+        (Some(VarKind::Num), JsType::OptStr) => crate::rust_translator::expr::coerce_to_i64(&rhs)
+            .ok_or_else(|| {
+            TranslateError::unsupported(
+                "assign_num_from_leaf",
+                format!("{} = {}", name, rhs.ty.name()),
+            )
+        })?,
         // Bool var = JSON value: `isJdOutRange = resultMsg &&
         // JSON.parse(resultMsg)?.needRetry` (routes/178) — the slot
         // is bool from its other assignments, so the JSON leaf
@@ -526,7 +524,7 @@ fn assign_plain(
             return Err(TranslateError::unsupported(
                 "assign_str_from_num",
                 format!("{name} = number"),
-            ))
+            ));
         }
         // Num/Float var = Str: the mirror image. JS puts a string in
         // a slot that held a number (`x = 0.0; x = (a / b).toFixed(2)`),
@@ -541,7 +539,7 @@ fn assign_plain(
             return Err(TranslateError::unsupported(
                 "assign_num_from_str",
                 format!("{name} = string"),
-            ))
+            ));
         }
         // JsonValue var = Json LOCAL: JS copies the reference; the
         // Rust Value local must not move out of its slot (the source
@@ -661,9 +659,9 @@ fn assign_addition(
             JsType::Str | JsType::OptStr | JsType::Num | JsType::Float | JsType::Bool,
         ) => {
             let lhs_s = format!(
-    "match &{n} {{ serde_json::Value::String(s) => s.clone(), other => other.to_string() }}",
-    n = ctx.rust_name(&name)
-    );
+                "match &{n} {{ serde_json::Value::String(s) => s.clone(), other => other.to_string() }}",
+                n = ctx.rust_name(&name)
+            );
             let rhs_s = rhs.coerce_str().ok_or_else(|| {
                 TranslateError::unsupported("assign_add_type", format!("json += {}", rhs.ty.name()))
             })?;
@@ -971,7 +969,7 @@ pub(super) fn translate_member_assign(
                                 return Err(TranslateError::unsupported(
                                     "assign_member_key",
                                     "computed member key not a string literal",
-                                ))
+                                ));
                             }
                         };
                         let rhs = crate::rust_translator::expr::translate_expr(right, ctx, scope)?;
@@ -981,10 +979,9 @@ pub(super) fn translate_member_assign(
                             JsType::Any if rhs.code == "None" => {
                                 "serde_json::Value::Null".to_string()
                             }
-                            JsType::Str => format!(
-                                "serde_json::Value::String({}.to_string())",
-                                rhs.code
-                            ),
+                            JsType::Str => {
+                                format!("serde_json::Value::String({}.to_string())", rhs.code)
+                            }
                             JsType::OptStr => format!(
                                 "{}.map(|s| serde_json::Value::String(s.to_string())).unwrap_or(serde_json::Value::Null)",
                                 rhs.opt_str_ref()
@@ -993,10 +990,9 @@ pub(super) fn translate_member_assign(
                             // N21/G4: an OPTIONAL JSON value stored into a
                             // JSON slot — the absent case is JS `undefined`,
                             // which the slot carries as null.
-                            JsType::OptJson => format!(
-                                "{}.clone().unwrap_or(serde_json::Value::Null)",
-                                rhs.code
-                            ),
+                            JsType::OptJson => {
+                                format!("{}.clone().unwrap_or(serde_json::Value::Null)", rhs.code)
+                            }
                             // N19: a NUMBER / FLOAT stored into a JSON slot
                             // (`item["maxScale"] = item.weight / sumWeight`,
                             // routes/178.js). JSON numbers are f64-backed.
@@ -1007,10 +1003,9 @@ pub(super) fn translate_member_assign(
                             // Batch4 #2: integral float keeps the integer JSON shape
                             // (JS one-Number identity, `as_i64()` readers).
                             JsType::Float => format!("js_number_value({})", rhs.code),
-                            JsType::OptNum => format!(
-                                "serde_json::Value::from({}.unwrap_or(0) as f64)",
-                                rhs.code
-                            ),
+                            JsType::OptNum => {
+                                format!("serde_json::Value::from({}.unwrap_or(0) as f64)", rhs.code)
+                            }
                             JsType::Bool => {
                                 format!("serde_json::Value::Bool({})", rhs.code)
                             }
@@ -1018,7 +1013,7 @@ pub(super) fn translate_member_assign(
                                 return Err(TranslateError::unsupported(
                                     "assign_member_value_type",
                                     format!("{} = {}", local, rhs.ty.name()),
-                                ))
+                                ));
                             }
                         };
                         return Ok(format!("    {}[\"{}\"] = {};\n", local, key, value_code));
@@ -1031,7 +1026,7 @@ pub(super) fn translate_member_assign(
                     return Err(TranslateError::unsupported(
                         "assign_member_root",
                         "computed member target root not an identifier",
-                    ))
+                    ));
                 }
             };
             let key = match &m.expression {
@@ -1059,7 +1054,7 @@ pub(super) fn translate_member_assign(
                             return Err(TranslateError::unsupported(
                                 "assign_member_key",
                                 format!("computed member key type: {}", key_v.ty.name()),
-                            ))
+                            ));
                         }
                     };
                     match scope.lookup(&root) {
@@ -1088,7 +1083,7 @@ pub(super) fn translate_member_assign(
                             return Err(TranslateError::unsupported(
                                 "assign_member_root_kind",
                                 format!("`{}` is not a serde_json::Value local", root),
-                            ))
+                            ));
                         }
                     }
                     let rhs = crate::rust_translator::expr::translate_expr(right, ctx, scope)?;
@@ -1105,7 +1100,7 @@ pub(super) fn translate_member_assign(
                     return Err(TranslateError::unsupported(
                         "assign_member_root",
                         "static member target root not an identifier",
-                    ))
+                    ));
                 }
             };
             (root, m.property.name.to_string())
@@ -1114,7 +1109,7 @@ pub(super) fn translate_member_assign(
             return Err(TranslateError::unsupported(
                 "assign_member_root",
                 "private field target",
-            ))
+            ));
         }
     };
 
@@ -1143,7 +1138,7 @@ pub(super) fn translate_member_assign(
             return Err(TranslateError::unsupported(
                 "assign_member_root_kind",
                 format!("`{}` is not a serde_json::Value local", root),
-            ))
+            ));
         }
     }
 
@@ -1241,7 +1236,7 @@ pub(super) fn marshal_assign_value(
             return Err(TranslateError::unsupported(
                 "assign_member_value_type",
                 format!("{} = {}", root, rhs.ty.name()),
-            ))
+            ));
         }
     })
 }

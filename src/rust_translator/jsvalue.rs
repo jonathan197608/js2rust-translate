@@ -1131,7 +1131,7 @@ impl JsValue {
                 "serde_json::Value::Bool({})",
                 crate::rust_translator::expr::unwrap_outer_parens(&self.code)
             ),
-// Batch4 #2: a float that is integral must stay an INTEGER Value
+            // Batch4 #2: a float that is integral must stay an INTEGER Value
             // (JS has one Number type; `Number("1000")` is 1000, and readers
             // use `as_i64()` on the way back).
             JsType::Float => format!(
@@ -1153,7 +1153,9 @@ impl JsValue {
             // returning a stale initial value. Only non-identifier chain
             // expressions keep the N30 re-read (they carry no binding to
             // diverge from).
-            JsType::OptStr if self.json_leaf_truthy.is_some() && !is_rust_identifier(&self.code) => {
+            JsType::OptStr
+                if self.json_leaf_truthy.is_some() && !is_rust_identifier(&self.code) =>
+            {
                 self.json_leaf_truthy.clone().expect("checked above")
             }
             // N22: CLONE a bare Option local — the conversion may run inside

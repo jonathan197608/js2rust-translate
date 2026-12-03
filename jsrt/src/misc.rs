@@ -176,11 +176,7 @@ pub fn parse_int<S: AsRef<str>>(s: S, radix: u32) -> f64 {
         if !seen {
             return f64::NAN;
         }
-        if neg {
-            -value
-        } else {
-            value
-        }
+        if neg { -value } else { value }
     }
     run(s.as_ref(), radix)
 }
@@ -246,11 +242,7 @@ pub fn parse_float<S: AsRef<str>>(s: S) -> f64 {
             }
         }
         let v: f64 = t[..i].parse().unwrap_or(f64::NAN);
-        if neg {
-            -v
-        } else {
-            v
-        }
+        if neg { -v } else { v }
     }
     run(s.as_ref())
 }

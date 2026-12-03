@@ -274,262 +274,288 @@ fn bin_comparison(
     };
 
     match (&lhs.ty, &rhs.ty) {
-    (JsType::Num, JsType::Num) => Ok(JsValue::new(
-    format!("({} {} {})", lhs.code, op, rhs.code),
-    JsType::Bool,
-    )),
-    // Float comparisons: f64 <> f64, f64 <> i64 (promote the
-    // integer side). JS numbers are doubles — a decimal amount
-    // compared against an integer constant must not truncate.
-    (JsType::Float, JsType::Float) => Ok(JsValue::new(
-    format!("({} {} {})", lhs.code, op, rhs.code),
-    JsType::Bool,
-    )),
-    (JsType::Float, JsType::Num) => Ok(JsValue::new(
-    format!("({} {} {})", lhs.code, op, as_f64_paren(&rhs.code)),
-    JsType::Bool,
-    )),
-    (JsType::Num, JsType::Float) => Ok(JsValue::new(
-    format!("({} {} {})", as_f64_paren(&lhs.code), op, rhs.code),
-    JsType::Bool,
-    )),
-    (JsType::OptNum, JsType::Num) => Ok(JsValue::new(
-    format!(
-    "({}.is_some_and(|n| n {} {}))",
-    lhs.code, op, rhs.code
-    ),
-    JsType::Bool,
-    )),
-    (JsType::Num, JsType::OptNum) => Ok(JsValue::new(
-    format!(
-    "({}.is_some_and(|n| {} {} n))",
-    rhs.code, lhs.code, op
-    ),
-    JsType::Bool,
-    )),
-    // JSON-value leaf compared with a number: the JSON string
-    // leaf is actually numeric at runtime (e.g. a GraphQL count
-    // column). Parse it, treating unparseable as false.
-    (JsType::OptStr, JsType::Num) => Ok(JsValue::new(
-    format!(
-    "({}.and_then(|s| s.parse::<i64>().ok()).is_some_and(|v| v {} {}))",
-    lhs.opt_str_ref(), op, rhs.code
-    ),
-    JsType::Bool,
-    )),
-    (JsType::Num, JsType::OptStr) => Ok(JsValue::new(
-    format!(
-    "({}.and_then(|s| s.parse::<i64>().ok()).is_some_and(|v| {} {} v))",
-    rhs.opt_str_ref(), lhs.code, op
-    ),
-    JsType::Bool,
-    )),
-    // Str >= Str (lexicographic — JS string comparison semantics).
-    // Corpus: `getTimeWithFormat(d, "yyyyMMdd")` results compared.
-    (JsType::Str, JsType::Str) => Ok(JsValue::new(
-    format!("({} {} {})", lhs.code, op, rhs.code),
-    JsType::Bool,
-    )),
-    // L5b: Option<string> vs Option<string> — lexicographic when
-    // both present (177.js checkCount, 4.js saveType); a missing
-    // side is falsy (JS null comparisons are false).
-    (JsType::OptStr, JsType::OptStr) => Ok(JsValue::new(
-    format!(
-    "({}.zip({}).is_some_and(|(a, b)| a {} b))",
-    lhs.opt_str_ref(), rhs.opt_str_ref(), op
-    ),
-    JsType::Bool,
-    )),
-    // L5b: Option<string> vs string — same zip-with-present
-    // policy: a missing side compares false (JS
-    // `undefined < "0"` is false, not an ordering). isIDCard's
-    // `cs[i] < "0"` (an in-bounds split element) is the corpus
-    // form.
-    (JsType::OptStr, JsType::Str) => Ok(JsValue::new(
-    format!(
-    "({}.is_some_and(|a| a {} {}))",
-    lhs.opt_str_ref(), op, rhs.code
-    ),
-    JsType::Bool,
-    )),
-    (JsType::Str, JsType::OptStr) => Ok(JsValue::new(
-    format!(
-    "({}.is_some_and(|b| {} {} b))",
-    rhs.opt_str_ref(), lhs.code, op
-    ),
-    JsType::Bool,
-    )),
-    // L5b: string vs number — JS ToNumber(str); unparseable → NaN
-    // and all comparisons are false (agent_in_province).
-    (JsType::Str, JsType::Num | JsType::Float) => Ok(JsValue::new(
-    format!(
-    "({}.parse::<f64>().ok().is_some_and(|v| v {} {}))",
-    lhs.code, op, as_f64_paren(&rhs.code)
-    ),
-    JsType::Bool,
-    )),
-    (JsType::Num | JsType::Float, JsType::Str) => Ok(JsValue::new(
-    format!(
-    "({}.parse::<f64>().ok().is_some_and(|v| {} {} v))",
-    rhs.code, as_f64_paren(&lhs.code), op
-    ),
-    JsType::Bool,
-    )),
-    (JsType::OptStr, JsType::Float) => Ok(JsValue::new(
-    format!(
-    "({}.and_then(|s| s.parse::<f64>().ok()).is_some_and(|v| v {} {}))",
-    lhs.opt_str_ref(), op, as_f64_paren(&rhs.code)
-    ),
-    JsType::Bool,
-    )),
-    (JsType::Float, JsType::OptStr) => Ok(JsValue::new(
-    format!(
-    "({}.and_then(|s| s.parse::<f64>().ok()).is_some_and(|v| {} {} v))",
-    rhs.opt_str_ref(), as_f64_paren(&lhs.code), op
-    ),
-    JsType::Bool,
-    )),
-    // L5b: dynamic JSON leaf vs number — accept both numeric JSON
-    // (as_f64) and numeric strings ("3" < 5) (77.js, 192.js,
-    // control_address_gps); unparseable → false like JS NaN.
-    //
-    // `lhs.code` is duplicated (once outside, once inside the
-    // `or_else` closure). When the operand is an ASYNC host call
-    // (`host.run_fn_dyn(...).await?` — a helper invoked by name)
-    // the closure is not `async`, so the duplicate `.await`
-    // cannot compile: reject so the whole fn fails the Rust tier
-    // instead of mis-compiling.
-    // N12: an .await-carrying Json operand can't be duplicated
-    // into the closure — evaluate ONCE through bridge `num_cmp` in a
-    // single EXPRESSION (N46: an `if` condition cannot host a block;
-    // clippy blocks_in_conditions — routes/create_order
-    // `sumAgentFee > 0` in an else-if JOIN).
-    (JsType::Json, JsType::Num | JsType::Float)
-    if lhs.code.contains(".await") =>
-    {
-    Ok(JsValue::new(
-    format!(
-    "js2rust_bridge::jsrt::misc::num_cmp(&({}), \"{}\", {})",
-    lhs.code, op, num_cmp_f64_operand(&rhs)
-    ),
-    JsType::Bool,
-    ))
-    }
-    (JsType::Num | JsType::Float, JsType::Json)
-    if rhs.code.contains(".await") =>
-    {
-    Ok(JsValue::new(
-    format!(
-    "js2rust_bridge::jsrt::misc::num_cmp(&({}), \"{}\", {})",
-    rhs.code, flip_op(op), num_cmp_f64_operand(&lhs)
-    ),
-    JsType::Bool,
-    ))
-    }
-    (JsType::Json, JsType::Num | JsType::Float)
-    if !lhs.code.contains(".await") =>
-    {
-    Ok(JsValue::new(
-    format!(
-    "({}.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| {}.as_f64()).is_some_and(|v| v {} {}))",
-    lhs.code, lhs.code, op, as_f64_paren(&rhs.code)
-    ),
-    JsType::Bool,
-    ))
-    }
-    (JsType::Num | JsType::Float, JsType::Json)
-    if !rhs.code.contains(".await") =>
-    {
-    Ok(JsValue::new(
-    format!(
-    "({}.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| {}.as_f64()).is_some_and(|v| {} {} v))",
-    rhs.code, rhs.code, as_f64_paren(&lhs.code), op
-    ),
-    JsType::Bool,
-    ))
-    }
-    (JsType::Json, JsType::Num | JsType::Float)
-    | (JsType::Num | JsType::Float, JsType::Json) => {
-    unreachable!("both await-guard arms above cover Json×scalar")
-    }
-    // N15: dynamic-JSON comparisons — JS `<` compares as STRINGS
-    // when both primitives are strings, else numerically
-    // (ToNumber; NaN → false). Both operands evaluate ONCE
-    // through a single bridge call (N46: an `if` condition cannot
-    // host a block; clippy blocks_in_conditions).
-    // Json×Str (remind_task L125: `aiRemindCount <
-    // maxAiRemindCount`): the Json side may hold a string
-    // (lexicographic) or a number (numeric against the parsed
-    // Str).
-(JsType::Json, JsType::Str) => Ok(JsValue::new(
-    format!(
-    "js2rust_bridge::jsrt::misc::json_str_cmp(&({}), \"{}\", {})",
-    lhs.code, op, borrow_str(display_arg(&rhs.code).as_str())
-    ),
-    JsType::Bool,
-    )),
-    (JsType::Str, JsType::Json) => Ok(JsValue::new(
-    format!(
-    "js2rust_bridge::jsrt::misc::json_str_cmp(&({}), \"{}\", {})",
-    rhs.code, flip_op(op), borrow_str(display_arg(&lhs.code).as_str())
-    ),
-    JsType::Bool,
-    )),
-    // Json×Json (remind_task deriveTime L857: `currentTime <
-    // futureTimeInt`): both strings → lexicographic; otherwise
-    // numeric with the usual as_str-parse/as_f64 fallback.
-    (JsType::Json, JsType::Json) => Ok(JsValue::new(
-    format!(
-    "js2rust_bridge::jsrt::misc::json_cmp(&({}), \"{}\", &({}))",
-    lhs.code, op, rhs.code
-    ),
-    JsType::Bool,
-    )),
-    // N23d: `phoneAccessArr > 0` (routes/119) — JS ToPrimitives
-    // the array to its `join(",")` text and compares NUMERICALLY;
-    // a parse failure (empty array, non-numeric text) is a NaN
-    // comparison, i.e. always false. The corpus shape is a list
-    // of unmatched phone numbers, so the join text is numeric
-    // whenever the array is non-empty.
-    (JsType::JsonVec, JsType::Num | JsType::Float) => Ok(JsValue::new(
-    format!(
-    "({}.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<_>>().join(\",\")).trim().parse::<f64>().ok().is_some_and(|v| v {} {})",
-    lhs.code, op, as_f64_paren(&rhs.code)
-    ),
-    JsType::Bool,
-    )),
-    (JsType::Num | JsType::Float, JsType::JsonVec) => Ok(JsValue::new(
-    format!(
-    "({}.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<_>>().join(\",\")).trim().parse::<f64>().ok().is_some_and(|v| {} {} v)",
-    rhs.code, as_f64_paren(&lhs.code), op
-    ),
-    JsType::Bool,
-    )),
-    (JsType::VecStr, JsType::Num | JsType::Float) => Ok(JsValue::new(
-    format!(
-    "({}.join(\",\")).trim().parse::<f64>().ok().is_some_and(|v| v {} {})",
-    lhs.code, op, as_f64_paren(&rhs.code)
-    ),
-    JsType::Bool,
-    )),
-    (JsType::Num | JsType::Float, JsType::VecStr) => Ok(JsValue::new(
-    format!(
-    "({}.join(\",\")).trim().parse::<f64>().ok().is_some_and(|v| {} {} v)",
-    rhs.code, as_f64_paren(&lhs.code), op
-    ),
-    JsType::Bool,
-    )),
-    _ => Err(TranslateError::unsupported(
-    "comparison_mixed_types",
-    format!(
-    "{} {} {} at L{}: {}",
-    lhs.ty.name(),
-    op,
-    rhs.ty.name(),
-    line_of(ctx.source, bin.span.start),
-    bin.span.source_text(ctx.source).trim()
-    ),
-    )),
+        (JsType::Num, JsType::Num) => Ok(JsValue::new(
+            format!("({} {} {})", lhs.code, op, rhs.code),
+            JsType::Bool,
+        )),
+        // Float comparisons: f64 <> f64, f64 <> i64 (promote the
+        // integer side). JS numbers are doubles — a decimal amount
+        // compared against an integer constant must not truncate.
+        (JsType::Float, JsType::Float) => Ok(JsValue::new(
+            format!("({} {} {})", lhs.code, op, rhs.code),
+            JsType::Bool,
+        )),
+        (JsType::Float, JsType::Num) => Ok(JsValue::new(
+            format!("({} {} {})", lhs.code, op, as_f64_paren(&rhs.code)),
+            JsType::Bool,
+        )),
+        (JsType::Num, JsType::Float) => Ok(JsValue::new(
+            format!("({} {} {})", as_f64_paren(&lhs.code), op, rhs.code),
+            JsType::Bool,
+        )),
+        (JsType::OptNum, JsType::Num) => Ok(JsValue::new(
+            format!("({}.is_some_and(|n| n {} {}))", lhs.code, op, rhs.code),
+            JsType::Bool,
+        )),
+        (JsType::Num, JsType::OptNum) => Ok(JsValue::new(
+            format!("({}.is_some_and(|n| {} {} n))", rhs.code, lhs.code, op),
+            JsType::Bool,
+        )),
+        // JSON-value leaf compared with a number: the JSON string
+        // leaf is actually numeric at runtime (e.g. a GraphQL count
+        // column). Parse it, treating unparseable as false.
+        (JsType::OptStr, JsType::Num) => Ok(JsValue::new(
+            format!(
+                "({}.and_then(|s| s.parse::<i64>().ok()).is_some_and(|v| v {} {}))",
+                lhs.opt_str_ref(),
+                op,
+                rhs.code
+            ),
+            JsType::Bool,
+        )),
+        (JsType::Num, JsType::OptStr) => Ok(JsValue::new(
+            format!(
+                "({}.and_then(|s| s.parse::<i64>().ok()).is_some_and(|v| {} {} v))",
+                rhs.opt_str_ref(),
+                lhs.code,
+                op
+            ),
+            JsType::Bool,
+        )),
+        // Str >= Str (lexicographic — JS string comparison semantics).
+        // Corpus: `getTimeWithFormat(d, "yyyyMMdd")` results compared.
+        (JsType::Str, JsType::Str) => Ok(JsValue::new(
+            format!("({} {} {})", lhs.code, op, rhs.code),
+            JsType::Bool,
+        )),
+        // L5b: Option<string> vs Option<string> — lexicographic when
+        // both present (177.js checkCount, 4.js saveType); a missing
+        // side is falsy (JS null comparisons are false).
+        (JsType::OptStr, JsType::OptStr) => Ok(JsValue::new(
+            format!(
+                "({}.zip({}).is_some_and(|(a, b)| a {} b))",
+                lhs.opt_str_ref(),
+                rhs.opt_str_ref(),
+                op
+            ),
+            JsType::Bool,
+        )),
+        // L5b: Option<string> vs string — same zip-with-present
+        // policy: a missing side compares false (JS
+        // `undefined < "0"` is false, not an ordering). isIDCard's
+        // `cs[i] < "0"` (an in-bounds split element) is the corpus
+        // form.
+        (JsType::OptStr, JsType::Str) => Ok(JsValue::new(
+            format!(
+                "({}.is_some_and(|a| a {} {}))",
+                lhs.opt_str_ref(),
+                op,
+                rhs.code
+            ),
+            JsType::Bool,
+        )),
+        (JsType::Str, JsType::OptStr) => Ok(JsValue::new(
+            format!(
+                "({}.is_some_and(|b| {} {} b))",
+                rhs.opt_str_ref(),
+                lhs.code,
+                op
+            ),
+            JsType::Bool,
+        )),
+        // L5b: string vs number — JS ToNumber(str); unparseable → NaN
+        // and all comparisons are false (agent_in_province).
+        (JsType::Str, JsType::Num | JsType::Float) => Ok(JsValue::new(
+            format!(
+                "({}.parse::<f64>().ok().is_some_and(|v| v {} {}))",
+                lhs.code,
+                op,
+                as_f64_paren(&rhs.code)
+            ),
+            JsType::Bool,
+        )),
+        (JsType::Num | JsType::Float, JsType::Str) => Ok(JsValue::new(
+            format!(
+                "({}.parse::<f64>().ok().is_some_and(|v| {} {} v))",
+                rhs.code,
+                as_f64_paren(&lhs.code),
+                op
+            ),
+            JsType::Bool,
+        )),
+        (JsType::OptStr, JsType::Float) => Ok(JsValue::new(
+            format!(
+                "({}.and_then(|s| s.parse::<f64>().ok()).is_some_and(|v| v {} {}))",
+                lhs.opt_str_ref(),
+                op,
+                as_f64_paren(&rhs.code)
+            ),
+            JsType::Bool,
+        )),
+        (JsType::Float, JsType::OptStr) => Ok(JsValue::new(
+            format!(
+                "({}.and_then(|s| s.parse::<f64>().ok()).is_some_and(|v| {} {} v))",
+                rhs.opt_str_ref(),
+                as_f64_paren(&lhs.code),
+                op
+            ),
+            JsType::Bool,
+        )),
+        // L5b: dynamic JSON leaf vs number — accept both numeric JSON
+        // (as_f64) and numeric strings ("3" < 5) (77.js, 192.js,
+        // control_address_gps); unparseable → false like JS NaN.
+        //
+        // `lhs.code` is duplicated (once outside, once inside the
+        // `or_else` closure). When the operand is an ASYNC host call
+        // (`host.run_fn_dyn(...).await?` — a helper invoked by name)
+        // the closure is not `async`, so the duplicate `.await`
+        // cannot compile: reject so the whole fn fails the Rust tier
+        // instead of mis-compiling.
+        // N12: an .await-carrying Json operand can't be duplicated
+        // into the closure — evaluate ONCE through bridge `num_cmp` in a
+        // single EXPRESSION (N46: an `if` condition cannot host a block;
+        // clippy blocks_in_conditions — routes/create_order
+        // `sumAgentFee > 0` in an else-if JOIN).
+        (JsType::Json, JsType::Num | JsType::Float) if lhs.code.contains(".await") => {
+            Ok(JsValue::new(
+                format!(
+                    "js2rust_bridge::jsrt::misc::num_cmp(&({}), \"{}\", {})",
+                    lhs.code,
+                    op,
+                    num_cmp_f64_operand(&rhs)
+                ),
+                JsType::Bool,
+            ))
+        }
+        (JsType::Num | JsType::Float, JsType::Json) if rhs.code.contains(".await") => {
+            Ok(JsValue::new(
+                format!(
+                    "js2rust_bridge::jsrt::misc::num_cmp(&({}), \"{}\", {})",
+                    rhs.code,
+                    flip_op(op),
+                    num_cmp_f64_operand(&lhs)
+                ),
+                JsType::Bool,
+            ))
+        }
+        (JsType::Json, JsType::Num | JsType::Float) if !lhs.code.contains(".await") => {
+            Ok(JsValue::new(
+                format!(
+                    "({}.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| {}.as_f64()).is_some_and(|v| v {} {}))",
+                    lhs.code,
+                    lhs.code,
+                    op,
+                    as_f64_paren(&rhs.code)
+                ),
+                JsType::Bool,
+            ))
+        }
+        (JsType::Num | JsType::Float, JsType::Json) if !rhs.code.contains(".await") => {
+            Ok(JsValue::new(
+                format!(
+                    "({}.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| {}.as_f64()).is_some_and(|v| {} {} v))",
+                    rhs.code,
+                    rhs.code,
+                    as_f64_paren(&lhs.code),
+                    op
+                ),
+                JsType::Bool,
+            ))
+        }
+        (JsType::Json, JsType::Num | JsType::Float)
+        | (JsType::Num | JsType::Float, JsType::Json) => {
+            unreachable!("both await-guard arms above cover Json×scalar")
+        }
+        // N15: dynamic-JSON comparisons — JS `<` compares as STRINGS
+        // when both primitives are strings, else numerically
+        // (ToNumber; NaN → false). Both operands evaluate ONCE
+        // through a single bridge call (N46: an `if` condition cannot
+        // host a block; clippy blocks_in_conditions).
+        // Json×Str (remind_task L125: `aiRemindCount <
+        // maxAiRemindCount`): the Json side may hold a string
+        // (lexicographic) or a number (numeric against the parsed
+        // Str).
+        (JsType::Json, JsType::Str) => Ok(JsValue::new(
+            format!(
+                "js2rust_bridge::jsrt::misc::json_str_cmp(&({}), \"{}\", {})",
+                lhs.code,
+                op,
+                borrow_str(display_arg(&rhs.code).as_str())
+            ),
+            JsType::Bool,
+        )),
+        (JsType::Str, JsType::Json) => Ok(JsValue::new(
+            format!(
+                "js2rust_bridge::jsrt::misc::json_str_cmp(&({}), \"{}\", {})",
+                rhs.code,
+                flip_op(op),
+                borrow_str(display_arg(&lhs.code).as_str())
+            ),
+            JsType::Bool,
+        )),
+        // Json×Json (remind_task deriveTime L857: `currentTime <
+        // futureTimeInt`): both strings → lexicographic; otherwise
+        // numeric with the usual as_str-parse/as_f64 fallback.
+        (JsType::Json, JsType::Json) => Ok(JsValue::new(
+            format!(
+                "js2rust_bridge::jsrt::misc::json_cmp(&({}), \"{}\", &({}))",
+                lhs.code, op, rhs.code
+            ),
+            JsType::Bool,
+        )),
+        // N23d: `phoneAccessArr > 0` (routes/119) — JS ToPrimitives
+        // the array to its `join(",")` text and compares NUMERICALLY;
+        // a parse failure (empty array, non-numeric text) is a NaN
+        // comparison, i.e. always false. The corpus shape is a list
+        // of unmatched phone numbers, so the join text is numeric
+        // whenever the array is non-empty.
+        (JsType::JsonVec, JsType::Num | JsType::Float) => Ok(JsValue::new(
+            format!(
+                "({}.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<_>>().join(\",\")).trim().parse::<f64>().ok().is_some_and(|v| v {} {})",
+                lhs.code,
+                op,
+                as_f64_paren(&rhs.code)
+            ),
+            JsType::Bool,
+        )),
+        (JsType::Num | JsType::Float, JsType::JsonVec) => Ok(JsValue::new(
+            format!(
+                "({}.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<_>>().join(\",\")).trim().parse::<f64>().ok().is_some_and(|v| {} {} v)",
+                rhs.code,
+                as_f64_paren(&lhs.code),
+                op
+            ),
+            JsType::Bool,
+        )),
+        (JsType::VecStr, JsType::Num | JsType::Float) => Ok(JsValue::new(
+            format!(
+                "({}.join(\",\")).trim().parse::<f64>().ok().is_some_and(|v| v {} {})",
+                lhs.code,
+                op,
+                as_f64_paren(&rhs.code)
+            ),
+            JsType::Bool,
+        )),
+        (JsType::Num | JsType::Float, JsType::VecStr) => Ok(JsValue::new(
+            format!(
+                "({}.join(\",\")).trim().parse::<f64>().ok().is_some_and(|v| {} {} v)",
+                rhs.code,
+                as_f64_paren(&lhs.code),
+                op
+            ),
+            JsType::Bool,
+        )),
+        _ => Err(TranslateError::unsupported(
+            "comparison_mixed_types",
+            format!(
+                "{} {} {} at L{}: {}",
+                lhs.ty.name(),
+                op,
+                rhs.ty.name(),
+                line_of(ctx.source, bin.span.start),
+                bin.span.source_text(ctx.source).trim()
+            ),
+        )),
     }
 }
 

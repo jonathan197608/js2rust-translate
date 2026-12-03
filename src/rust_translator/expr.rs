@@ -35,7 +35,7 @@ use oxc::span::GetSpan;
 
 use super::env::{BlockRetCapture, RouteCtx, Scope, VarKind};
 use super::error::TranslateError;
-use super::jsvalue::{is_rust_identifier, rust_string_lit, JsType, JsValue};
+use super::jsvalue::{JsType, JsValue, is_rust_identifier, rust_string_lit};
 use crate::inline_libraries;
 
 use super::line_of;
@@ -228,7 +228,7 @@ fn lib_facade_call(
     ctx: &RouteCtx,
     scope: &Scope,
 ) -> Result<Option<JsValue>, TranslateError> {
-    use crate::host_table::{native_fn_by_js, Arg, Layer, Ret};
+    use crate::host_table::{Arg, Layer, Ret, native_fn_by_js};
     let Some(f) = native_fn_by_js(name) else {
         return Ok(None);
     };
@@ -299,7 +299,7 @@ fn lib_facade_call(
                             line_of(ctx.source, call.span.start),
                             other.name()
                         ),
-                    ))
+                    ));
                 }
             },
             // N25: f64 params — i64 locals cast, floats pass through. The
@@ -327,7 +327,7 @@ fn lib_facade_call(
                             line_of(ctx.source, call.span.start),
                             other.name()
                         ),
-                    ))
+                    ));
                 }
             },
             Some(Arg::Bool) | Some(Arg::OptBool) => match v.ty {
@@ -340,7 +340,7 @@ fn lib_facade_call(
                             line_of(ctx.source, call.span.start),
                             other.name()
                         ),
-                    ))
+                    ));
                 }
             },
             // JsonProj-shaped params pass by reference; a non-Value leaf
@@ -1474,7 +1474,7 @@ fn translate_update_expr(
             return Err(TranslateError::unsupported(
                 "update_target",
                 "non-identifier update target",
-            ))
+            ));
         }
     };
     let (ty, one) = match scope.lookup(&name) {
@@ -1484,7 +1484,7 @@ fn translate_update_expr(
             return Err(TranslateError::unsupported(
                 "update_target_kind",
                 format!("update of `{}` is not a numeric local", name),
-            ))
+            ));
         }
     };
     let ident = ctx.rust_name(&name);
@@ -1819,7 +1819,7 @@ fn lower_parse_int(
                 return Err(TranslateError::unsupported(
                     "parseInt_radix",
                     snippet(ctx, radix),
-                ))
+                ));
             }
         }
     }

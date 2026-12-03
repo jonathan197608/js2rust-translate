@@ -169,7 +169,7 @@ pub(in crate::rust_translator::expr) fn translate_array_search(
                     expr_variant_name(arg),
                     snippet(ctx, arg)
                 ),
-            ))
+            ));
         }
     };
 
@@ -358,23 +358,33 @@ pub(in crate::rust_translator::expr) fn translate_json_search(
     let out_code = match method {
         "find" => format!(
             "{}.as_array().and_then(|arr| arr.iter().find(|{param}| {pred}).cloned())",
-            recv_bare, param = rust_ident(&param), pred = pred_code,
+            recv_bare,
+            param = rust_ident(&param),
+            pred = pred_code,
         ),
         "some" => format!(
             "{}.as_array().is_some_and(|arr| arr.iter().any(|{param}| {pred}))",
-            recv_bare, param = rust_ident(&param), pred = pred_code,
+            recv_bare,
+            param = rust_ident(&param),
+            pred = pred_code,
         ),
         "every" => format!(
             "{}.as_array().is_none_or(|arr| arr.iter().all(|{param}| {pred}))",
-            recv_bare, param = rust_ident(&param), pred = pred_code,
+            recv_bare,
+            param = rust_ident(&param),
+            pred = pred_code,
         ),
         "filter" => format!(
             "{}.as_array().map_or(Vec::new(), |arr| arr.iter().filter(|{param}| {pred}).cloned().collect::<Vec<serde_json::Value>>())",
-            recv_bare, param = rust_ident(&param), pred = pred_code,
+            recv_bare,
+            param = rust_ident(&param),
+            pred = pred_code,
         ),
         "findIndex" => format!(
             "{}.as_array().and_then(|arr| arr.iter().position(|{param}| {pred})).map_or(-1, |i| i as i64)",
-            recv_bare, param = rust_ident(&param), pred = pred_code,
+            recv_bare,
+            param = rust_ident(&param),
+            pred = pred_code,
         ),
         _ => unreachable!(),
     };

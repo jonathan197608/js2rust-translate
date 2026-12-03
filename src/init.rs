@@ -34,7 +34,7 @@ use oxc::ast::ast::{
     AwaitExpression, CallExpression, Expression, Function, FunctionType, ImportDeclaration,
     ImportDeclarationSpecifier, VariableDeclarator,
 };
-use oxc::ast_visit::{walk, Visit};
+use oxc::ast_visit::{Visit, walk};
 use oxc::parser::Parser;
 use oxc::span::SourceType;
 
@@ -1068,10 +1068,11 @@ mod tests {
             "call inside an awaited call's args is NOT awaited"
         );
 
-        assert!(scan
-            .member_calls
-            .iter()
-            .any(|(p, a)| p == "UtilPub.orderFail" && *a));
+        assert!(
+            scan.member_calls
+                .iter()
+                .any(|(p, a)| p == "UtilPub.orderFail" && *a)
+        );
     }
 
     #[test]

@@ -749,7 +749,7 @@ fn ret_from_sig(sig: &str, struct_name: &str) -> Result<String, String> {
             return Err(format!(
                 "native sig `{sig}`: cannot derive a ret name for `{other}` \
                  -- spell `ret` explicitly"
-            ))
+            ));
         }
     };
     Ok(mapped.to_string())
@@ -788,7 +788,7 @@ impl HostConfig {
                     (Some(r), _) => r.clone(),
                     (None, Some(sig)) => ret_from_sig(sig, struct_name)?,
                     (None, None) => {
-                        return Err(format!("native `{}`: primitive row needs `ret`", f.name))
+                        return Err(format!("native `{}`: primitive row needs `ret`", f.name));
                     }
                 };
                 let is_async = f

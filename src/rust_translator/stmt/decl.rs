@@ -52,7 +52,7 @@ pub(super) fn translate_object_destructure(
                 return Err(TranslateError::unsupported(
                     "destructuring_decl",
                     "computed property key",
-                ))
+                ));
             }
         };
         // Shorthand `{a}` binds `a`; `{a: x}` renames (unsupported here), and
@@ -63,7 +63,7 @@ pub(super) fn translate_object_destructure(
                 return Err(TranslateError::unsupported(
                     "destructuring_decl",
                     "nested pattern or default in object pattern",
-                ))
+                ));
             }
         };
         if binding != field {
@@ -286,7 +286,7 @@ pub(super) fn translate_array_destructure(
             return Err(TranslateError::unsupported(
                 "destructuring_decl",
                 format!("array destructuring from {}", other.name()),
-            ))
+            ));
         }
     }
     Ok(out)
@@ -1001,7 +1001,7 @@ pub(super) fn translate_load_decl(
                             first.span().source_text(ctx.source),
                         )
                     ),
-                ))
+                ));
             }
         }
     };
@@ -1420,7 +1420,7 @@ fn decl_awaited_host_call(
                     return Err(TranslateError::unsupported(
                         "await_decl_type",
                         format!("{}: {}", name, ty.name()),
-                    ))
+                    ));
                 }
             };
             let _ = spec;
@@ -1794,7 +1794,7 @@ fn decl_binding_for(
             return Err(TranslateError::unsupported(
                 "decl_unit_value",
                 format!("{} = void expr", name),
-            ))
+            ));
         }
         JsType::OptList => {
             // Option<Vec<struct>> from projection chain — let Rust infer.
@@ -1866,11 +1866,11 @@ fn decl_binding_for(
             if ctx.alias_copy_hints.borrow().contains(name) {
                 (
                     format!(
-    "    {} {}: serde_json::Value = serde_json::to_value({}).unwrap_or(serde_json::Value::Null);\n",
-    mut_kw,
-    ctx.rust_name(name),
-    v.value_arg()
-    ),
+                        "    {} {}: serde_json::Value = serde_json::to_value({}).unwrap_or(serde_json::Value::Null);\n",
+                        mut_kw,
+                        ctx.rust_name(name),
+                        v.value_arg()
+                    ),
                     VarKind::JsonValue,
                 )
             } else {

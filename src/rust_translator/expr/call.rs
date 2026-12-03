@@ -430,7 +430,10 @@ pub(super) fn free_var_to_value(
             Some(VarKind::Str) => {
                 format!("serde_json::Value::from({id}.trim().parse::<i64>().unwrap_or(0))")
             }
-            Some(VarKind::JsonValue) | Some(VarKind::CardJson) | Some(VarKind::CardJsonOwned) | Some(VarKind::Extra) => format!(
+            Some(VarKind::JsonValue)
+            | Some(VarKind::CardJson)
+            | Some(VarKind::CardJsonOwned)
+            | Some(VarKind::Extra) => format!(
                 "serde_json::Value::from({id}.as_i64().or_else(|| {id}.as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(0))"
             ),
             // `Option<i64>` / `Option<String>` numeric reads — `.unwrap_or(0)`
@@ -449,7 +452,9 @@ pub(super) fn free_var_to_value(
                 // A projection struct read as a string inside the nested fn
                 // (`${order}`) — JS renders "[object Object]"; keep the JSON
                 // text so at least the value round-trips observably.
-                format!("serde_json::Value::String(serde_json::to_string(&{id}).unwrap_or_default())")
+                format!(
+                    "serde_json::Value::String(serde_json::to_string(&{id}).unwrap_or_default())"
+                )
             } else if matches!(local, Some(VarKind::OptNum)) {
                 // N21: an OPTIONAL NUMBER capture stringified
                 // (`statusId` into updateChargeComplete, routes/整单作废)
@@ -464,7 +469,9 @@ pub(super) fn free_var_to_value(
                 )
             } else if matches!(local, Some(VarKind::OptStrArr)) {
                 // JS stringifies an array as its `join(",")`.
-                format!("serde_json::Value::String({id}.as_ref().map(|v| v.join(\",\")).unwrap_or_default())")
+                format!(
+                    "serde_json::Value::String({id}.as_ref().map(|v| v.join(\",\")).unwrap_or_default())"
+                )
             } else if matches!(local, Some(VarKind::Num) | Some(VarKind::Float)) {
                 format!("serde_json::Value::String({id}.to_string())")
             } else if matches!(local, Some(VarKind::Bool)) {
@@ -912,7 +919,7 @@ pub(super) fn emit_host_cb_ref(
             return Err(TranslateError::unsupported(
                 "host_cb_ref_callback",
                 format!("{}: callback is not a known fn reference", m.js),
-            ))
+            ));
         }
     };
     let mut arg_dyn = Vec::with_capacity(call.arguments.len().saturating_sub(1));
@@ -1204,9 +1211,7 @@ fn mc_member_call(
                             JsType::Json,
                         ),
                         None => JsValue::new(
-                            format!(
-                                "serde_json::from_str({s}).unwrap_or(serde_json::Value::Null)"
-                            ),
+                            format!("serde_json::from_str({s}).unwrap_or(serde_json::Value::Null)"),
                             JsType::Json,
                         ),
                     });
@@ -1231,20 +1236,20 @@ fn mc_member_call(
             let s = json_object_source(&arg);
             if method.as_str() == "values" {
                 return Ok(JsValue::new(
-    format!(
-    "{}.as_object().map_or(Vec::new(), |m| m.values().cloned().collect::<Vec<serde_json::Value>>())",
-    s
-    ),
-    JsType::JsonVec,
-    ));
+                    format!(
+                        "{}.as_object().map_or(Vec::new(), |m| m.values().cloned().collect::<Vec<serde_json::Value>>())",
+                        s
+                    ),
+                    JsType::JsonVec,
+                ));
             }
             return Ok(JsValue::new(
-    format!(
-    "{}.as_object().map_or(Vec::new(), |m| m.iter().map(|(k, v)| serde_json::Value::Array(vec![serde_json::Value::from(k.as_str()), v.clone()])).collect::<Vec<serde_json::Value>>())",
-    s
-    ),
-    JsType::JsonVec,
-    ));
+                format!(
+                    "{}.as_object().map_or(Vec::new(), |m| m.iter().map(|(k, v)| serde_json::Value::Array(vec![serde_json::Value::from(k.as_str()), v.clone()])).collect::<Vec<serde_json::Value>>())",
+                    s
+                ),
+                JsType::JsonVec,
+            ));
         }
         // Object.assign(target, src) — shallow merge INTO target (JS
         // mutates and returns the target). Lowered to an in-place
@@ -1287,7 +1292,7 @@ fn mc_member_call(
                                     return Err(TranslateError::unsupported(
                                         "global_set_add_key",
                                         format!("key type: {}", other.name()),
-                                    ))
+                                    ));
                                 }
                             };
                             let elem = call
@@ -1306,30 +1311,30 @@ fn mc_member_call(
                                     format!("serde_json::Value::String({}.to_string())", ev.code)
                                 }
                                 JsType::OptStr => format!(
-    "{}.map(|s| serde_json::Value::String(s.to_string())).unwrap_or(serde_json::Value::Null)",
-    ev.opt_str_ref()
-    ),
+                                    "{}.map(|s| serde_json::Value::String(s.to_string())).unwrap_or(serde_json::Value::Null)",
+                                    ev.opt_str_ref()
+                                ),
                                 JsType::Json => format!("({}).clone()", ev.code),
                                 other => {
                                     return Err(TranslateError::unsupported(
                                         "global_set_add_elem",
                                         format!("elem type: {}", other.name()),
-                                    ))
+                                    ));
                                 }
                             };
                             return Ok(JsValue::new(
-    format!(
-    concat!(
-        "{{ let mut __g = host.global_get(\"{gk}\"); let __v = {elem}; let __dup = __g.get({k}).and_then(|__a| __a.as_array()).is_some_and(|__arr| __arr.contains(&__v)); ",
-        "if !__dup {{ match __g.get_mut({k}) {{ Some(serde_json::Value::Array(__arr)) => __arr.push(__v), _ => {{ __g[&({k})] = serde_json::json!([__v]); }} }} }} ",
-        "host.global_set(\"{gk}\", &serde_json::to_string(&__g).unwrap_or(\"null\".to_string())); }}"
-    ),
-    gk = g.code,
-    elem = elem_code,
-    k = key_code,
-    ),
-    JsType::Unit,
-    ));
+                                format!(
+                                    concat!(
+                                        "{{ let mut __g = host.global_get(\"{gk}\"); let __v = {elem}; let __dup = __g.get({k}).and_then(|__a| __a.as_array()).is_some_and(|__arr| __arr.contains(&__v)); ",
+                                        "if !__dup {{ match __g.get_mut({k}) {{ Some(serde_json::Value::Array(__arr)) => __arr.push(__v), _ => {{ __g[&({k})] = serde_json::json!([__v]); }} }} }} ",
+                                        "host.global_set(\"{gk}\", &serde_json::to_string(&__g).unwrap_or(\"null\".to_string())); }}"
+                                    ),
+                                    gk = g.code,
+                                    elem = elem_code,
+                                    k = key_code,
+                                ),
+                                JsType::Unit,
+                            ));
                         }
                     }
                 }
@@ -1651,11 +1656,11 @@ fn mc_object_keys(
     // (same count), and `Object.keys(x)?.[0]` walks the VecStr
     // value chain (177.js checkCount).
     Ok(JsValue::new(
-    format!(
-    "{}.as_object().map_or(Vec::new(), |m| m.keys().map(|k| k.to_string()).collect::<Vec<String>>())",
-    s
-    ),
-    JsType::VecStr,
+        format!(
+            "{}.as_object().map_or(Vec::new(), |m| m.keys().map(|k| k.to_string()).collect::<Vec<String>>())",
+            s
+        ),
+        JsType::VecStr,
     ))
 }
 
@@ -1729,14 +1734,14 @@ fn mc_array_from(
                                     return Err(TranslateError::unsupported(
                                         "array_from_global_key",
                                         format!("key type: {}", other.name()),
-                                    ))
+                                    ));
                                 }
                             };
                             return Ok(JsValue::new(
                                 format!(
-    "host.global_get(\"{}\").get({}).and_then(|__a| __a.as_array()).cloned().unwrap_or_default()",
-    g.code, key_code
-    ),
+                                    "host.global_get(\"{}\").get({}).and_then(|__a| __a.as_array()).cloned().unwrap_or_default()",
+                                    g.code, key_code
+                                ),
                                 JsType::JsonVec,
                             ));
                         }
@@ -1773,7 +1778,7 @@ fn mc_array_from(
             return Err(TranslateError::unsupported(
                 "array_from_type",
                 format!("Array.from arg: {}", arg.ty.name()),
-            ))
+            ));
         }
     };
     Ok(JsValue::new(out, JsType::VecStr))
@@ -1833,7 +1838,7 @@ fn mc_array_is_array(
             return Err(TranslateError::unsupported(
                 "array_isArray_type",
                 format!("Array.isArray arg: {}", arg.ty.name()),
-            ))
+            ));
         }
     };
     Ok(JsValue::new(out, JsType::Bool))

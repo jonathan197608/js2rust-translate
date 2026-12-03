@@ -1,0 +1,53 @@
+name: publish
+
+# 只在打 tag 时发布：`git tag v<root version> && git push origin v<root version>`。
+# tag 号约束的是根 crate（`js2rust`）的版本；其余成员按依赖顺序发布，已在
+# crates.io 上的版本自动跳过，所以同一个 tag 可以安全重跑。
+#
+# token 是名为 `cargo` 的 Environment 里的环境级 secret（`CARGO_REGISTRY_TOKEN`），
+# 所以 job 必须声明同一个 environment，否则读到的 token 为空。
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: cargo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: 门禁（与 ci.yml 一致）
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+      - name: tag 与根 crate 版本一致
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          test "$tag" = "$version" || { echo "tag $tag != js2rust $version"; exit 1; }
+      - name: 发布（依赖顺序，已发布版本跳过）
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          # 依赖顺序：jsrt -> bridge -> js2rust -> bridge-macro。
+          # cargo-xtranslate 是 publish = false（语料仓库以 subtree 就地运行）。
+          for pkg in js2rust-jsrt js2rust-bridge js2rust js2rust-bridge-macro; do
+            ver=$(cargo pkgid -p "$pkg" | sed -E 's/.*@//')
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -m 30 \
+              -A "js2rust-release-ci/1.0" \
+              "https://crates.io/api/v1/crates/$pkg/$ver")
+            if [ "$code" = "200" ]; then
+              echo "skip $pkg $ver (already on crates.io)"
+              continue
+            fi
+            echo "publish $pkg $ver"
+            cargo publish -p "$pkg"
+          done

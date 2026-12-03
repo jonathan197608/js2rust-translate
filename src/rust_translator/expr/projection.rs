@@ -77,7 +77,7 @@ pub(super) fn chain_str_borrowed(
             return Err(TranslateError::unsupported(
                 "projection_chain_dynamic_key",
                 "dynamic key on a typed projection chain",
-            ))
+            ));
         }
     };
     if last == 0 {
@@ -105,7 +105,7 @@ pub(super) fn chain_str_borrowed(
                 return Err(TranslateError::unsupported(
                     "projection_chain_dynamic_key",
                     "dynamic key on a typed projection chain",
-                ))
+                ));
             }
         };
     }
@@ -295,7 +295,7 @@ pub(super) fn chain_from_projection(
             return Err(TranslateError::unsupported(
                 "projection_chain_dynamic_key",
                 "dynamic key on a typed projection chain",
-            ))
+            ));
         }
     };
 

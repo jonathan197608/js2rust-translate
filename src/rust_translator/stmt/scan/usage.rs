@@ -23,7 +23,7 @@ pub fn scan_template_vars(
     program: &oxc::ast::ast::Program<'_>,
 ) -> std::collections::HashMap<String, String> {
     use oxc::ast::ast::{Expression, VariableDeclarationKind};
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     let Some(builder) = crate::template_builder::active() else {
         return std::collections::HashMap::new();
@@ -83,7 +83,7 @@ pub fn scan_local_fn_names(
     program: &oxc::ast::ast::Program<'_>,
 ) -> std::collections::HashSet<String> {
     use oxc::ast::ast::Statement;
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct Scan {
         names: std::collections::HashSet<String>,
@@ -119,7 +119,7 @@ pub(in crate::rust_translator::stmt) fn collect_uninit_decls(
     stmts: &[Statement<'_>],
     out: &mut std::collections::HashSet<String>,
 ) {
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct DeclScan<'a> {
         out: &'a mut std::collections::HashSet<String>,
@@ -160,7 +160,7 @@ pub(in crate::rust_translator::stmt) fn collect_decl_shapes(
     value_locals: &mut std::collections::HashSet<String>,
 ) {
     use oxc::ast::ast::Expression as E;
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct ShapeScan<'a> {
         candidates: &'a mut std::collections::HashSet<String>,

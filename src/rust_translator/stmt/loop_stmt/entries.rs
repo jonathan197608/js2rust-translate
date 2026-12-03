@@ -100,7 +100,7 @@ pub(in crate::rust_translator::stmt) fn value_uses_string_methods(
     body: &Statement<'_>,
     name: &str,
 ) -> bool {
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct Scan<'a> {
         name: &'a str,

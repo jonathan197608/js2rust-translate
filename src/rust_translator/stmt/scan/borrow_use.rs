@@ -26,7 +26,7 @@
 //     of the outer binding is not ours to take).
 use super::super::*;
 use oxc::ast::ast::{Expression, ForOfStatement, Statement};
-use oxc::ast_visit::{walk, Visit};
+use oxc::ast_visit::{Visit, walk};
 use std::collections::{HashMap, HashSet};
 
 /// Span key for a for-of loop in `for_of_consume`.

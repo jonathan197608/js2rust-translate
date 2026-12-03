@@ -191,7 +191,7 @@ pub(super) fn translate_method_call(
     // findIndex: index of first match, or -1       -> Num (i64)
     match method {
         "find" | "some" | "every" | "filter" | "findIndex" => {
-            return translate_array_search(recv, method, args, ctx, scope)
+            return translate_array_search(recv, method, args, ctx, scope);
         }
         // map / flatMap: element-wise transform. The result keeps the
         // receiver's element shape — a Vec<Value> (JsonVec), Vec<String>
@@ -829,7 +829,7 @@ fn mc_index_of(
             return Err(TranslateError::unsupported(
                 "method_indexOf",
                 "missing needle argument",
-            ))
+            ));
         }
     };
     // N26: ARRAY indexOf on a JSON-vec receiver (`existCodes.indexOf(code)`,
@@ -854,12 +854,12 @@ fn mc_index_of(
                 _ => format!("serde_json::json!(({}).clone())", arg.code),
             };
             return Ok(JsValue::new(
-    format!(
-    "{{ let __needle = {needle}; ({recv}).iter().position(|__e| __e == &__needle).map(|__i| __i as i64).unwrap_or(-1) }}",
-    recv = recv.code,
-    ),
-    JsType::Num,
-    ));
+                format!(
+                    "{{ let __needle = {needle}; ({recv}).iter().position(|__e| __e == &__needle).map(|__i| __i as i64).unwrap_or(-1) }}",
+                    recv = recv.code,
+                ),
+                JsType::Num,
+            ));
         }
         return Err(TranslateError::unsupported(
             "method_indexOf",
@@ -884,7 +884,7 @@ fn mc_index_of(
             return Err(TranslateError::unsupported(
                 "method_indexOf",
                 format!("needle type: {}", arg.ty.name()),
-            ))
+            ));
         }
     };
     let hay = match recv.ty {
@@ -916,7 +916,7 @@ fn mc_index_of(
             return Err(TranslateError::unsupported(
                 "method_indexOf",
                 format!("recv type: {}", recv.ty.name()),
-            ))
+            ));
         }
     };
     // A literal needle with a literal subject can be constant-folded by
@@ -1070,7 +1070,7 @@ fn mc_last_index_of(recv: &JsValue, arg0: &JsValue) -> Result<JsValue, Translate
             return Err(TranslateError::unsupported(
                 "method_lastIndexOf",
                 format!("recv type: {}", recv.ty.name()),
-            ))
+            ));
         }
     };
     // S1 anchor (emitted): ES 22.1.3.11 lastIndexOf — char-unit index via
@@ -1310,9 +1310,10 @@ fn mc_includes(recv: &JsValue, arg0: &JsValue) -> Result<JsValue, TranslateError
         // the string, unparseable → false.
         (JsType::NumArr, JsType::OptStr) => Ok(JsValue::new(
             format!(
-    "(({}).iter().any(|n| {}.and_then(|s| s.parse::<i64>().ok()).is_some_and(|v| *n == v)))",
-    strip_slice_amp(&recv.code), arg0.opt_str_ref()
-    ),
+                "(({}).iter().any(|n| {}.and_then(|s| s.parse::<i64>().ok()).is_some_and(|v| *n == v)))",
+                strip_slice_amp(&recv.code),
+                arg0.opt_str_ref()
+            ),
             JsType::Bool,
         )),
         // L5b: static string array vs closure param (重新获取电子协议).
@@ -1518,9 +1519,10 @@ fn mc_has(
                 vec_lit_as_slice(&recv.code)
             ),
             JsType::OptJson => format!(
-    "{}.as_ref().and_then(|x| x.as_str()).is_some_and(|v| {}.iter().any(|s| s.as_str() == v))",
-    arg0.code, vec_lit_as_slice(&recv.code)
-    ),
+                "{}.as_ref().and_then(|x| x.as_str()).is_some_and(|v| {}.iter().any(|s| s.as_str() == v))",
+                arg0.code,
+                vec_lit_as_slice(&recv.code)
+            ),
             _ => format!(
                 "{}.iter().any(|s| s.as_str() == {})",
                 vec_lit_as_slice(&recv.code),
@@ -1576,13 +1578,13 @@ fn mc_set_json_map(
         ),
     };
     Ok(JsValue::new(
-    format!(
-    "{{ let __k = ({k}).to_string(); let __v = {v}; if let Some(__e) = {m}.iter_mut().find(|(k, _)| *k == __k) {{ __e.1 = __v; }} else {{ {m}.push((__k, __v)); }} }}",
-    k = k,
-    v = v_code,
-    m = recv.code
-    ),
-    JsType::Unit,
+        format!(
+            "{{ let __k = ({k}).to_string(); let __v = {v}; if let Some(__e) = {m}.iter_mut().find(|(k, _)| *k == __k) {{ __e.1 = __v; }} else {{ {m}.push((__k, __v)); }} }}",
+            k = k,
+            v = v_code,
+            m = recv.code
+        ),
+        JsType::Unit,
     ))
 }
 
@@ -1623,13 +1625,13 @@ fn mc_add(
     // number/bool. `[...set]` then rebuilds the same array in JS.
     if a0.ty == JsType::Json {
         return Ok(JsValue::new(
-    format!(
-    "{{ let __e = ({c}).as_str().map(|s| s.to_string()).unwrap_or_else(|| ({c}).to_string()); if !{r}.contains(&__e) {{ {r}.push(__e); }} }}",
-    c = a0.code,
-    r = recv.code
-    ),
-    JsType::Unit,
-    ));
+            format!(
+                "{{ let __e = ({c}).as_str().map(|s| s.to_string()).unwrap_or_else(|| ({c}).to_string()); if !{r}.contains(&__e) {{ {r}.push(__e); }} }}",
+                c = a0.code,
+                r = recv.code
+            ),
+            JsType::Unit,
+        ));
     }
     let item = call_args_to_owned_strings(args, ctx, scope)?;
     let item = item.first().cloned().unwrap_or_else(|| "\"\"".to_string());
@@ -1677,26 +1679,26 @@ fn mc_splice(
         format!("let __i = ({idx}) as usize; if __i < {len_expr} {{ __removed = Some(__i); }}")
     };
     let code = match recv.ty {
-    // Dynamic-JSON array (a helper param whose only use is this
-    // mutation plus `.length`). A non-array receiver is a JS
-    // TypeError; here it is a no-op, matching the falsy-guard
-    // patterns every call site already wraps this in.
-    JsType::Json | JsType::Any => format!(
-    "{{ if let Some(__a) = {}.as_array_mut() {{ let mut __removed: Option<usize> = None; {} if let Some(__i) = __removed {{ __a.remove(__i); }} }} }}",
-    recv.code,
-    guard("__a.len()")
-    ),
-    JsType::JsonVec | JsType::VecStr | JsType::StrSet => format!(
-    "{{ let mut __removed: Option<usize> = None; {} if let Some(__i) = __removed {{ {}.remove(__i); }} }}",
-    guard(&format!("{}.len()", recv.code)),
-    recv.code
-    ),
-    _ => {
-    return Err(TranslateError::unsupported(
-    "method_splice",
-    format!("recv type: {}", recv.ty.name()),
-    ))
-    }
+        // Dynamic-JSON array (a helper param whose only use is this
+        // mutation plus `.length`). A non-array receiver is a JS
+        // TypeError; here it is a no-op, matching the falsy-guard
+        // patterns every call site already wraps this in.
+        JsType::Json | JsType::Any => format!(
+            "{{ if let Some(__a) = {}.as_array_mut() {{ let mut __removed: Option<usize> = None; {} if let Some(__i) = __removed {{ __a.remove(__i); }} }} }}",
+            recv.code,
+            guard("__a.len()")
+        ),
+        JsType::JsonVec | JsType::VecStr | JsType::StrSet => format!(
+            "{{ let mut __removed: Option<usize> = None; {} if let Some(__i) = __removed {{ {}.remove(__i); }} }}",
+            guard(&format!("{}.len()", recv.code)),
+            recv.code
+        ),
+        _ => {
+            return Err(TranslateError::unsupported(
+                "method_splice",
+                format!("recv type: {}", recv.ty.name()),
+            ));
+        }
     };
     Ok(JsValue::new(code, JsType::Unit))
 }
@@ -1712,7 +1714,7 @@ fn mc_at(recv: &JsValue, args: &[Argument<'_>]) -> Result<JsValue, TranslateErro
             return Err(TranslateError::unsupported(
                 "method_at_index",
                 "only an integer literal index is supported",
-            ))
+            ));
         }
     };
     let index = if lit >= 0 {
@@ -1766,7 +1768,7 @@ fn mc_unshift(
                 return Err(TranslateError::unsupported(
                     "method_unshift",
                     format!("recv type: {}", recv.ty.name()),
-                ))
+                ));
             }
         };
         return Ok(JsValue::new(format!("{{ {len} }}"), JsType::Num));
@@ -1800,33 +1802,33 @@ fn mc_unshift(
                 out.push(push_element_value(e, &v)?);
             }
             return Ok(JsValue::new(
-    format!(
-    concat!(
-        "{{ if let Some(__a) = {}.as_array_mut() {{ let __items = vec![{}]; for (__i, __v) in __items.into_iter().enumerate() {{ __a.insert(__i, __v); }} }} ",
-        "{}.as_array().map_or(0i64, |a| a.len() as i64) }}"
-    ),
-    recv.code,
-    out.join(", "),
-    recv.code
-    ),
-    JsType::Num,
-    ));
+                format!(
+                    concat!(
+                        "{{ if let Some(__a) = {}.as_array_mut() {{ let __items = vec![{}]; for (__i, __v) in __items.into_iter().enumerate() {{ __a.insert(__i, __v); }} }} ",
+                        "{}.as_array().map_or(0i64, |a| a.len() as i64) }}"
+                    ),
+                    recv.code,
+                    out.join(", "),
+                    recv.code
+                ),
+                JsType::Num,
+            ));
         }
         _ => {
             return Err(TranslateError::unsupported(
                 "method_unshift",
                 format!("recv type: {}", recv.ty.name()),
-            ))
+            ));
         }
     };
     Ok(JsValue::new(
-    format!(
-    "{{ let __items = vec![{}]; for (__i, __v) in __items.into_iter().enumerate() {{ {}.insert(__i, __v); }} {}.len() as i64 }}",
-    items.join(", "),
-    recv.code,
-    recv.code
-    ),
-    JsType::Num,
+        format!(
+            "{{ let __items = vec![{}]; for (__i, __v) in __items.into_iter().enumerate() {{ {}.insert(__i, __v); }} {}.len() as i64 }}",
+            items.join(", "),
+            recv.code,
+            recv.code
+        ),
+        JsType::Num,
     ))
 }
 
@@ -1871,16 +1873,16 @@ fn mc_push(
                         ),
                         JsType::JsonVec | JsType::Json | JsType::Any => {
                             format!(
-    "if let Some(__a) = {src}.as_array() {{ {recv}.extend(__a.iter().map(|e| e.as_str().map(|s| s.to_string()).unwrap_or_else(|| e.to_string()))); }}",
-    src = v.code,
-    recv = recv.code
-    )
+                                "if let Some(__a) = {src}.as_array() {{ {recv}.extend(__a.iter().map(|e| e.as_str().map(|s| s.to_string()).unwrap_or_else(|| e.to_string()))); }}",
+                                src = v.code,
+                                recv = recv.code
+                            )
                         }
                         _ => {
                             return Err(TranslateError::unsupported(
                                 "push_spread_source",
                                 format!("spread source type: {}", v.ty.name()),
-                            ))
+                            ));
                         }
                     };
                     extends.push(ext);
@@ -1937,7 +1939,7 @@ fn mc_push(
                             return Err(TranslateError::unsupported(
                                 "push_spread_source",
                                 format!("spread source type: {}", v.ty.name()),
-                            ))
+                            ));
                         }
                     };
                     extends.push(ext);
@@ -1992,19 +1994,19 @@ fn mc_push(
                     // Value by the json-slot hints while the spread
                     // source is a `Vec<String>` — E0271).
                     let extend_stmt = match v.ty {
-    JsType::VecStr | JsType::StrArr | JsType::StrArrRef => format!(
-    "if let Some(__dst) = {}.as_array_mut() {{ __dst.extend({}.iter().map(|s| serde_json::Value::String(s.clone()))); }}\n",
-    recv.code, v.code
-    ),
-    JsType::OptStrArr => format!(
-    "if let Some(__src) = {}.as_ref() {{ if let Some(__dst) = {}.as_array_mut() {{ __dst.extend(__src.iter().map(|s| serde_json::Value::String(s.clone()))); }} }}\n",
-    v.code, recv.code
-    ),
-    _ => format!(
-    "if let Some(__arr) = {}.as_array() {{ if let Some(__dst) = {}.as_array_mut() {{ __dst.extend(__arr.iter().cloned()); }} }}\n",
-    v.code, recv.code
-    ),
-    };
+                        JsType::VecStr | JsType::StrArr | JsType::StrArrRef => format!(
+                            "if let Some(__dst) = {}.as_array_mut() {{ __dst.extend({}.iter().map(|s| serde_json::Value::String(s.clone()))); }}\n",
+                            recv.code, v.code
+                        ),
+                        JsType::OptStrArr => format!(
+                            "if let Some(__src) = {}.as_ref() {{ if let Some(__dst) = {}.as_array_mut() {{ __dst.extend(__src.iter().map(|s| serde_json::Value::String(s.clone()))); }} }}\n",
+                            v.code, recv.code
+                        ),
+                        _ => format!(
+                            "if let Some(__arr) = {}.as_array() {{ if let Some(__dst) = {}.as_array_mut() {{ __dst.extend(__arr.iter().cloned()); }} }}\n",
+                            v.code, recv.code
+                        ),
+                    };
                     out_code.push_str(&extend_stmt);
                 } else {
                     let v = translate_expr(
@@ -2112,71 +2114,71 @@ fn mc_join(
                 return Err(TranslateError::unsupported(
                     "join_sep_type",
                     format!("separator: {}", arg0.ty.name()),
-                ))
+                ));
             }
         }
     };
     match recv.ty {
-    JsType::VecStr | JsType::StrSet => Ok(JsValue::new(
-    format!("{}.join({})", vec_lit_as_slice(&recv.code), sep),
-    JsType::Str,
-    )),
-    JsType::StrArr | JsType::StrArrRef => Ok(JsValue::new(
-    format!("{}.join({})", vec_lit_as_slice(&recv.code), sep),
-    JsType::Str,
-    )),
-    JsType::OptStrArr => Ok(JsValue::new(
-    format!(
-    "{}.as_ref().map_or(String::new(), |v| v.join({}))",
-    recv.code, sep
-    ),
-    JsType::Str,
-    )),
-    // Vec<serde_json::Value> of code strings (find/filter/map
-    // result): `codes.join('","')` builds a GraphQL code list.
-    // Stringify each element with JS semantics — a string leaf
-    // verbatim, anything else via its JSON text.
-    JsType::JsonVec => Ok(JsValue::new(
-    format!(
-    "{}.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<String>>().join({})",
-    recv.code, sep
-    ),
-    JsType::Str,
-    )),
-    // A dynamic-JSON value holding a runtime array (`order
-    // .attr_list` leaf): narrow to an array, then stringify.
-    JsType::Json | JsType::Any => Ok(JsValue::new(
-    format!(
-    "{}.as_array().map_or(Vec::new(), |a| a.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<String>>()).join({})",
-    recv.code, sep
-    ),
-    JsType::Str,
-    )),
-    // JSON-leaf chain typed OptStr (string extraction, `order.
-    // sale_phone` list) or an OPTIONAL JSON value (N21/G1,
-    // `mediaIds.join(",")`, routes/189.js) — the runtime value
-    // may be an array of strings; join the kept Value's array
-    // (an absent value joins to "").
-    JsType::OptStr | JsType::OptJson => {
-    let src = match recv.json_leaf_truthy.as_ref() {
-    Some(keep) => keep.clone(),
-    None => format!(
-    "{}.as_ref().map_or(serde_json::Value::Null, |v| v.clone())",
-    recv.code
-    ),
-    };
-    Ok(JsValue::new(
-    format!(
-    "({}).as_array().map_or(Vec::new(), |a| a.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<String>>()).join({})",
-    src, sep
-    ),
-    JsType::Str,
-    ))
-    }
-    _ => Err(TranslateError::unsupported(
-    "join_on_non_array",
-    format!("recv type: {}", recv.ty.name()),
-    )),
+        JsType::VecStr | JsType::StrSet => Ok(JsValue::new(
+            format!("{}.join({})", vec_lit_as_slice(&recv.code), sep),
+            JsType::Str,
+        )),
+        JsType::StrArr | JsType::StrArrRef => Ok(JsValue::new(
+            format!("{}.join({})", vec_lit_as_slice(&recv.code), sep),
+            JsType::Str,
+        )),
+        JsType::OptStrArr => Ok(JsValue::new(
+            format!(
+                "{}.as_ref().map_or(String::new(), |v| v.join({}))",
+                recv.code, sep
+            ),
+            JsType::Str,
+        )),
+        // Vec<serde_json::Value> of code strings (find/filter/map
+        // result): `codes.join('","')` builds a GraphQL code list.
+        // Stringify each element with JS semantics — a string leaf
+        // verbatim, anything else via its JSON text.
+        JsType::JsonVec => Ok(JsValue::new(
+            format!(
+                "{}.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<String>>().join({})",
+                recv.code, sep
+            ),
+            JsType::Str,
+        )),
+        // A dynamic-JSON value holding a runtime array (`order
+        // .attr_list` leaf): narrow to an array, then stringify.
+        JsType::Json | JsType::Any => Ok(JsValue::new(
+            format!(
+                "{}.as_array().map_or(Vec::new(), |a| a.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<String>>()).join({})",
+                recv.code, sep
+            ),
+            JsType::Str,
+        )),
+        // JSON-leaf chain typed OptStr (string extraction, `order.
+        // sale_phone` list) or an OPTIONAL JSON value (N21/G1,
+        // `mediaIds.join(",")`, routes/189.js) — the runtime value
+        // may be an array of strings; join the kept Value's array
+        // (an absent value joins to "").
+        JsType::OptStr | JsType::OptJson => {
+            let src = match recv.json_leaf_truthy.as_ref() {
+                Some(keep) => keep.clone(),
+                None => format!(
+                    "{}.as_ref().map_or(serde_json::Value::Null, |v| v.clone())",
+                    recv.code
+                ),
+            };
+            Ok(JsValue::new(
+                format!(
+                    "({}).as_array().map_or(Vec::new(), |a| a.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())).collect::<Vec<String>>()).join({})",
+                    src, sep
+                ),
+                JsType::Str,
+            ))
+        }
+        _ => Err(TranslateError::unsupported(
+            "join_on_non_array",
+            format!("recv type: {}", recv.ty.name()),
+        )),
     }
 }
 
@@ -2204,32 +2206,45 @@ fn mc_split(
             return Err(TranslateError::unsupported(
                 "split_sep_type",
                 format!("separator: {}", sep.ty.name()),
-            ))
+            ));
         }
     };
     match recv.ty {
-    JsType::Str => Ok(JsValue::new(
-    format!("{}.split({}).map(|s| s.to_string()).collect::<Vec<String>>()", recv.code, sep_lit),
-    JsType::VecStr,
-    )),
-    JsType::OptStr => Ok(JsValue::new(
-    format!("{}.unwrap_or(\"\").split({}).map(|s| s.to_string()).collect::<Vec<String>>()", recv.opt_str_ref(), sep_lit),
-    JsType::VecStr,
-    )),
-    // L5b: dynamic JSON string leaf (getNestedValue, splitIdCar
-    // etc. — the leaf carries the string at runtime).
-    JsType::Json => Ok(JsValue::new(
-    format!("{}.as_str().unwrap_or(\"\").split({}).map(|s| s.to_string()).collect::<Vec<String>>()", recv.code, sep_lit),
-    JsType::VecStr,
-    )),
-    JsType::OptJson => Ok(JsValue::new(
-    format!("{}.as_ref().and_then(|v| v.as_str()).unwrap_or(\"\").split({}).map(|s| s.to_string()).collect::<Vec<String>>()", recv.code, sep_lit),
-    JsType::VecStr,
-    )),
-    _ => Err(TranslateError::unsupported(
-    "split_on_non_string",
-    format!("recv type: {}", recv.ty.name()),
-    )),
+        JsType::Str => Ok(JsValue::new(
+            format!(
+                "{}.split({}).map(|s| s.to_string()).collect::<Vec<String>>()",
+                recv.code, sep_lit
+            ),
+            JsType::VecStr,
+        )),
+        JsType::OptStr => Ok(JsValue::new(
+            format!(
+                "{}.unwrap_or(\"\").split({}).map(|s| s.to_string()).collect::<Vec<String>>()",
+                recv.opt_str_ref(),
+                sep_lit
+            ),
+            JsType::VecStr,
+        )),
+        // L5b: dynamic JSON string leaf (getNestedValue, splitIdCar
+        // etc. — the leaf carries the string at runtime).
+        JsType::Json => Ok(JsValue::new(
+            format!(
+                "{}.as_str().unwrap_or(\"\").split({}).map(|s| s.to_string()).collect::<Vec<String>>()",
+                recv.code, sep_lit
+            ),
+            JsType::VecStr,
+        )),
+        JsType::OptJson => Ok(JsValue::new(
+            format!(
+                "{}.as_ref().and_then(|v| v.as_str()).unwrap_or(\"\").split({}).map(|s| s.to_string()).collect::<Vec<String>>()",
+                recv.code, sep_lit
+            ),
+            JsType::VecStr,
+        )),
+        _ => Err(TranslateError::unsupported(
+            "split_on_non_string",
+            format!("recv type: {}", recv.ty.name()),
+        )),
     }
 }
 
@@ -2269,7 +2284,7 @@ fn mc_substring(
             return Err(TranslateError::unsupported(
                 "substring_bound_type",
                 format!("start: {}", start_v.ty.name()),
-            ))
+            ));
         }
     };
     let end_i = match end_v {
@@ -2280,7 +2295,7 @@ fn mc_substring(
                 return Err(TranslateError::unsupported(
                     "substring_bound_type",
                     format!("end: {}", v.ty.name()),
-                ))
+                ));
             }
         },
         // usize::MAX = to end of string.
@@ -2299,7 +2314,7 @@ fn mc_substring(
             return Err(TranslateError::unsupported(
                 "method_substring",
                 format!("recv type: {}", recv.ty.name()),
-            ))
+            ));
         }
     };
     // B5d pass 3: a non-negative literal bound is provably >= 0, so
@@ -2318,22 +2333,22 @@ fn mc_substring(
         format!("({end_i}).max(0)")
     };
     Ok(JsValue::new(
-    format!(
-    // The receiver is materialized as an OWNED String: several
-    // receivers are temporaries (`x.get("k")...map(|s|
-    // s.to_string())`), and `let __sub_s = &(<temp>)` would
-    // drop the temporary at the end of the statement while
-    // `__sub_s` is still borrowed later (E0716).
-    "{{ let __sub_s = ({recv}).to_string(); \
+        format!(
+            // The receiver is materialized as an OWNED String: several
+            // receivers are temporaries (`x.get("k")...map(|s|
+            // s.to_string())`), and `let __sub_s = &(<temp>)` would
+            // drop the temporary at the end of the statement while
+            // `__sub_s` is still borrowed later (E0716).
+            "{{ let __sub_s = ({recv}).to_string(); \
     let __sub_a = {a}; \
     let __sub_b = {b}; \
     let (__sub_a, __sub_b) = if __sub_a > __sub_b {{ (__sub_b, __sub_a) }} else {{ (__sub_a, __sub_b) }}; \
     __sub_s.chars().skip(__sub_a as usize).take((__sub_b - __sub_a) as usize).collect::<String>() }}",
-    recv = recv_s,
-    a = a_clamped,
-    b = b_clamped
-    ),
-    JsType::Str,
+            recv = recv_s,
+            a = a_clamped,
+            b = b_clamped
+        ),
+        JsType::Str,
     ))
 }
 
@@ -2382,7 +2397,7 @@ fn mc_pad_start(
             return Err(TranslateError::unsupported(
                 "method_padStart",
                 format!("width: {}", width_v.ty.name()),
-            ))
+            ));
         }
     };
     // `{:fill>width$}` right-aligns (padStart semantics).
@@ -2505,21 +2520,20 @@ fn mc_slice(
         )
     };
     match recv.ty {
-    // --- string receivers: char-based slice -------------------
-    JsType::Str | JsType::VecStrElem | JsType::OptStr | JsType::Json
-    | JsType::OptJson => {
-    let recv_s = match recv.ty {
-    JsType::Str | JsType::VecStrElem => recv.code.clone(),
-    JsType::OptStr => recv.unwrap_str_or_empty(),
-    JsType::Json => format!("{}.as_str().unwrap_or(\"\")", recv.code),
-    _ => format!(
-    "{}.as_ref().and_then(|v| v.as_str()).unwrap_or(\"\")",
-    recv.code
-    ),
-    };
-    Ok(JsValue::new(
-    format!(
-    "{{ let __sl_owned: String = {recv}.to_string(); \
+        // --- string receivers: char-based slice -------------------
+        JsType::Str | JsType::VecStrElem | JsType::OptStr | JsType::Json | JsType::OptJson => {
+            let recv_s = match recv.ty {
+                JsType::Str | JsType::VecStrElem => recv.code.clone(),
+                JsType::OptStr => recv.unwrap_str_or_empty(),
+                JsType::Json => format!("{}.as_str().unwrap_or(\"\")", recv.code),
+                _ => format!(
+                    "{}.as_ref().and_then(|v| v.as_str()).unwrap_or(\"\")",
+                    recv.code
+                ),
+            };
+            Ok(JsValue::new(
+                format!(
+                    "{{ let __sl_owned: String = {recv}.to_string(); \
     let __sl_s = __sl_owned.as_str(); \
     let __sl_len = __sl_s.chars().count() as i64; \
     let __sl_a = {fa}; \
@@ -2527,55 +2541,55 @@ fn mc_slice(
     let __sl_a = __sl_a.clamp(0, __sl_len) as usize; \
     let __sl_b = __sl_b.clamp(0, __sl_len) as usize; \
     __sl_s.chars().skip(__sl_a).take(__sl_b.saturating_sub(__sl_a)).collect::<String>() }}",
-    recv = recv_s,
-    fa = fold(&start_i),
-    fb = fold(&end_i)
-    ),
-    JsType::Str,
-    ))
-    }
-    // --- Vec<String> receiver ---------------------------------
-    // `norm` OPENS a block (`{ let __sl_len = ...;`) and leaves it
-    // to the branch to close — so the branch body must not add a
-    // second `{` of its own. (The three array branches below had
-    // one, which made the whole expression one brace short:
-    // `routes/32删除副卡.js` was the first corpus site to reach
-    // them — `phoneTypeList.slice(1).includes(x)` — and it
-    // produced output rustfmt refused to parse.)
-    JsType::VecStr => Ok(JsValue::new(
-    format!(
-    "{norm} {code}.iter().skip(__sl_a).take(__sl_n).cloned().collect::<Vec<String>>() }}",
-    norm = norm(&format!("{}.len()", recv.code), &start_i, &end_i),
-    code = crate::rust_translator::expr::vec_lit_as_slice(&recv.code)
-    ),
-    JsType::VecStr,
-    )),
-    // --- Vec<Value> receiver ----------------------------------
-    JsType::JsonVec => Ok(JsValue::new(
-    format!(
-    "{norm} {code}.iter().skip(__sl_a).take(__sl_n).cloned().collect::<Vec<serde_json::Value>>() }}",
-    norm = norm(&format!("{}.len()", recv.code), &start_i, &end_i),
-    code = recv.code
-    ),
-    JsType::JsonVec,
-    )),
-    // Static string slice literal: materialize first. This one
-    // keeps an outer block for `__sl_v`, so it closes BOTH braces.
-    // strip_slice_amp: the literal is a borrowed `&[&str]` — a method
-    // call on the array auto-refs to the slice; `(&[..]).iter()`
-    // re-borrowed a reference (clippy needless_borrow).
-    JsType::StrArr => Ok(JsValue::new(
-    format!(
-    "{{ let __sl_v: Vec<String> = ({code}).iter().map(|s| s.to_string()).collect(); {norm} __sl_v.into_iter().skip(__sl_a).take(__sl_n).collect::<Vec<String>>() }} }}",
-    code = crate::rust_translator::expr::strip_slice_amp(&recv.code),
-    norm = norm("__sl_v.len()", &start_i, &end_i)
-    ),
-    JsType::VecStr,
-    )),
-    _ => Err(TranslateError::unsupported(
-    "method_slice",
-    format!("recv type: {}", recv.ty.name()),
-    )),
+                    recv = recv_s,
+                    fa = fold(&start_i),
+                    fb = fold(&end_i)
+                ),
+                JsType::Str,
+            ))
+        }
+        // --- Vec<String> receiver ---------------------------------
+        // `norm` OPENS a block (`{ let __sl_len = ...;`) and leaves it
+        // to the branch to close — so the branch body must not add a
+        // second `{` of its own. (The three array branches below had
+        // one, which made the whole expression one brace short:
+        // `routes/32删除副卡.js` was the first corpus site to reach
+        // them — `phoneTypeList.slice(1).includes(x)` — and it
+        // produced output rustfmt refused to parse.)
+        JsType::VecStr => Ok(JsValue::new(
+            format!(
+                "{norm} {code}.iter().skip(__sl_a).take(__sl_n).cloned().collect::<Vec<String>>() }}",
+                norm = norm(&format!("{}.len()", recv.code), &start_i, &end_i),
+                code = crate::rust_translator::expr::vec_lit_as_slice(&recv.code)
+            ),
+            JsType::VecStr,
+        )),
+        // --- Vec<Value> receiver ----------------------------------
+        JsType::JsonVec => Ok(JsValue::new(
+            format!(
+                "{norm} {code}.iter().skip(__sl_a).take(__sl_n).cloned().collect::<Vec<serde_json::Value>>() }}",
+                norm = norm(&format!("{}.len()", recv.code), &start_i, &end_i),
+                code = recv.code
+            ),
+            JsType::JsonVec,
+        )),
+        // Static string slice literal: materialize first. This one
+        // keeps an outer block for `__sl_v`, so it closes BOTH braces.
+        // strip_slice_amp: the literal is a borrowed `&[&str]` — a method
+        // call on the array auto-refs to the slice; `(&[..]).iter()`
+        // re-borrowed a reference (clippy needless_borrow).
+        JsType::StrArr => Ok(JsValue::new(
+            format!(
+                "{{ let __sl_v: Vec<String> = ({code}).iter().map(|s| s.to_string()).collect(); {norm} __sl_v.into_iter().skip(__sl_a).take(__sl_n).collect::<Vec<String>>() }} }}",
+                code = crate::rust_translator::expr::strip_slice_amp(&recv.code),
+                norm = norm("__sl_v.len()", &start_i, &end_i)
+            ),
+            JsType::VecStr,
+        )),
+        _ => Err(TranslateError::unsupported(
+            "method_slice",
+            format!("recv type: {}", recv.ty.name()),
+        )),
     }
 }
 
@@ -2604,7 +2618,7 @@ fn mc_char_code_at(
             return Err(TranslateError::unsupported(
                 "method_charCodeAt",
                 "charCodeAt(index) requires an index argument",
-            ))
+            ));
         }
     };
     if idx.ty != JsType::Num {
@@ -2625,7 +2639,7 @@ fn mc_char_code_at(
             return Err(TranslateError::unsupported(
                 "method_charCodeAt",
                 format!("recv type: {}", recv.ty.name()),
-            ))
+            ));
         }
     };
     Ok(JsValue::new(
@@ -2653,7 +2667,7 @@ fn mc_to_fixed(recv: &JsValue, args: &[Argument<'_>]) -> Result<JsValue, Transla
             return Err(TranslateError::unsupported(
                 "method_toFixed",
                 "non-literal precision",
-            ))
+            ));
         }
     };
     let val = match recv.ty {
@@ -2669,7 +2683,7 @@ fn mc_to_fixed(recv: &JsValue, args: &[Argument<'_>]) -> Result<JsValue, Transla
             return Err(TranslateError::unsupported(
                 "method_toFixed",
                 format!("recv type: {}", recv.ty.name()),
-            ))
+            ));
         }
     };
     // `prec$` is format!'s named-width syntax — splice the literal

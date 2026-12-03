@@ -246,7 +246,7 @@ pub(super) fn translate_switch(
             return Err(TranslateError::unsupported(
                 "switch_discriminant_type",
                 format!("switch on {}", disc.ty.name()),
-            ))
+            ));
         }
     };
 
@@ -309,7 +309,7 @@ pub(super) fn translate_switch(
                         return Err(TranslateError::unsupported(
                             "switch_case_pattern",
                             format!("case {}", v.ty.name()),
-                        ))
+                        ));
                     }
                 };
                 current_patterns.push(pat);

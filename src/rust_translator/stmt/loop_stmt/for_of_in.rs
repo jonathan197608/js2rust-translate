@@ -72,7 +72,7 @@ pub(in crate::rust_translator::stmt) fn translate_for_of_stmt(
                                 return Err(TranslateError::unsupported(
                                     "for_of_left_form",
                                     "computed property key in pattern",
-                                ))
+                                ));
                             }
                         };
                         let BindingPattern::BindingIdentifier(bid) = &bp.value else {
@@ -89,7 +89,7 @@ pub(in crate::rust_translator::stmt) fn translate_for_of_stmt(
                     return Err(TranslateError::unsupported(
                         "for_of_left_form",
                         "destructuring",
-                    ))
+                    ));
                 }
             }
         }
@@ -97,7 +97,7 @@ pub(in crate::rust_translator::stmt) fn translate_for_of_stmt(
             return Err(TranslateError::unsupported(
                 "for_of_left_form",
                 "left is not a single variable declaration",
-            ))
+            ));
         }
     };
 
@@ -365,7 +365,8 @@ fn for_of_iterate(
             }
             let guard = format!(
                 "if let Some(list) = {}.as_ref() {{\n    for {} in list.iter().map(|s| s.to_string()) {{",
-                v.code, ctx.rust_name(&elem)
+                v.code,
+                ctx.rust_name(&elem)
             );
             emit_for_of_body(
                 &guard,
@@ -476,7 +477,8 @@ fn for_of_iterate(
         JsType::OptJson => {
             let guard = format!(
                 "if let Some(arr) = {}.as_ref().and_then(|v| v.as_array()) {{\n    for {} in arr.iter().cloned() {{",
-                v.code, ctx.rust_name(&elem)
+                v.code,
+                ctx.rust_name(&elem)
             );
             let guard = format!("{}{}", guard, destructure_bindings);
             emit_for_of_body(
@@ -592,7 +594,7 @@ pub(in crate::rust_translator::stmt) fn translate_for_in_stmt(
                     recv.code,
                     line_of(ctx.source, for_in.right.span().start)
                 ),
-            ))
+            ));
         }
     };
 

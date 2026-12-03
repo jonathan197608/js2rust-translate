@@ -335,7 +335,7 @@ pub(super) fn apply_links_on_value(
                     // Runtime keys cannot be schema-checked against the
                     // projection tree — reject.
                     ChainLink::KeyDyn(_) => {
-                        return Err(unsupported("value_chain_dynamic_key", ctx, expr))
+                        return Err(unsupported("value_chain_dynamic_key", ctx, expr));
                     }
                 }
             }
@@ -392,7 +392,7 @@ pub(super) fn apply_links_on_value(
                 ChainLink::Field(f) => f.clone(),
                 ChainLink::Index(_) => return Err(unsupported("value_chain_on_struct", ctx, expr)),
                 ChainLink::KeyDyn(_) => {
-                    return Err(unsupported("value_chain_dynamic_key", ctx, expr))
+                    return Err(unsupported("value_chain_dynamic_key", ctx, expr));
                 }
             };
             let (src_root, path) = base
@@ -519,7 +519,7 @@ pub(super) fn apply_links_on_value(
                 // S1 anchor (emitted): ES 24.1.4 .size on the StrSet/StrMap
                 // representation — entry count (len as i64); corpus shape
                 // `map.size === 0`.
-                ChainLink::Field(ref f) if f == "length" || f == "size" => Ok(JsValue::new(
+                ChainLink::Field(f) if f == "length" || f == "size" => Ok(JsValue::new(
                     format!("{}.len() as i64", base.code),
                     JsType::Num,
                 )),
@@ -727,11 +727,11 @@ pub(super) fn finish_chain(
         // `<var><suffix>`, and a `vec_str` part additionally answers
         // `.length`. Both the keys and the suffixes come from the mapping's
         // `parts`, not from this file.
-        Some(VarKind::SplitPair { ref lib }) => {
+        Some(VarKind::SplitPair { lib }) => {
             let parts = crate::host_table::call_mapping(lib)
                 .map(|m| m.parts.as_slice())
                 .unwrap_or_default();
-            if let Some(ChainLink::Field(ref f)) = links.first() {
+            if let Some(ChainLink::Field(f)) = links.first() {
                 if let Some(p) = parts.iter().find(|p| p.key == *f) {
                     // Same construction as the binding side (stmt.rs
                     // SplitPair): a JS name colliding with a chain primitive
@@ -788,7 +788,7 @@ pub(super) fn finish_chain(
             // (`fields["myself.code"].length`, gps_limit: an ARRAY leaf
             // that previously fell through as a phantom JSON field).
             let trailing_length = links.len() >= 2
-                && matches!(links.last(), Some(ChainLink::Field(ref f)) if f == "length");
+                && matches!(links.last(), Some(ChainLink::Field(f)) if f == "length");
             if is_length || trailing_length {
                 let len_base = if is_length {
                     // base is already `Option<&Value>`.
@@ -851,7 +851,7 @@ pub(super) fn finish_chain(
             // returned 0 for string elements). The trailing-link form
             // covers `x.a.length` (previously a phantom JSON field).
             let trailing_length = links.len() >= 2
-                && matches!(links.last(), Some(ChainLink::Field(ref f)) if f == "length");
+                && matches!(links.last(), Some(ChainLink::Field(f)) if f == "length");
             if is_length || trailing_length {
                 let len_base = if is_length {
                     format!("{}.as_ref()", root)
@@ -989,7 +989,7 @@ pub(super) fn finish_chain(
                 ChainLink::Field(f) => f.clone(),
                 ChainLink::Index(_) => return Err(unsupported("member_on_find_result", ctx, expr)),
                 ChainLink::KeyDyn(_) => {
-                    return Err(unsupported("member_on_find_result", ctx, expr))
+                    return Err(unsupported("member_on_find_result", ctx, expr));
                 }
             };
             let src_root = src_root.clone();
@@ -1019,7 +1019,7 @@ pub(super) fn finish_chain(
             root: src_root,
             path,
         }) => chain_closure_elem(root, src_root, path, links, ctx, expr),
-        Some(VarKind::Operator { ref lib, .. }) => {
+        Some(VarKind::Operator { lib, .. }) => {
             // `operator.name` / `.account` / `.from` — the locals synthesized
             // by the `field_extract` inline emitter in stmt.rs. The suffix
             // table comes from the entry's config, not from this file.
@@ -1590,7 +1590,7 @@ fn chain_json_value(
     // array elements). Build the chain to the leaf, keep-form, then
     // take the JS length.
     if let Some(last) = links.last() {
-        if matches!(last, ChainLink::Field(ref f) if f == "length") && links.len() >= 2 {
+        if matches!(last, ChainLink::Field(f) if f == "length") && links.len() >= 2 {
             let arr_chain = pick_keep(root, &links[..links.len() - 1]);
             return Ok(JsValue::new(
                 js_len_of_opt_value(&format!("({}).as_ref()", arr_chain)),
@@ -1669,7 +1669,7 @@ fn chain_card_json(
     if is_length {
         return Ok(JsValue::new(js_len_of_value(root), JsType::Num));
     }
-    if links.len() >= 2 && matches!(links.last(), Some(ChainLink::Field(ref f)) if f == "length") {
+    if links.len() >= 2 && matches!(links.last(), Some(ChainLink::Field(f)) if f == "length") {
         let arr_chain = pick_keep(root, &links[..links.len() - 1]);
         return Ok(JsValue::new(
             js_len_of_opt_value(&format!("({}).as_ref()", arr_chain)),

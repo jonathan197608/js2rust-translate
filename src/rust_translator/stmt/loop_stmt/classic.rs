@@ -315,7 +315,7 @@ pub(in crate::rust_translator::stmt) fn translate_update_stmt(
             return Err(TranslateError::unsupported(
                 "update_target",
                 "non-identifier update target",
-            ))
+            ));
         }
     };
     if !scope.contains(&name) {
@@ -456,7 +456,7 @@ fn simple_index_for<'a>(f: &'a ForStatement<'a>) -> Option<(String, &'a Expressi
 /// True when `body` assigns or updates `var` — a simple-index loop whose
 /// body writes its index must keep the mutable-index `loop` form.
 fn body_writes_var(body: &Statement<'_>, var: &str) -> bool {
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
     struct Write<'a> {
         var: &'a str,
         found: bool,

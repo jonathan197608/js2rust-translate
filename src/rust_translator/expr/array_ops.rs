@@ -18,5 +18,5 @@ pub(super) use sort::*;
 pub(crate) use sort::translate_json_chain_sort_stmt;
 pub(super) use sources::*;
 pub(crate) use sources::{
-    json_array_source, json_array_source_mut, struct_list_foreach_source, StructForeachSource,
+    StructForeachSource, json_array_source, json_array_source_mut, struct_list_foreach_source,
 };

@@ -536,8 +536,8 @@ fn t262_math_round_half_case_diverges_and_is_pinned() {
     assert_eq!(t262_round(-0.5), -1.0); // ES: -0  (1/−0 = −Infinity)
     assert_eq!(t262_round(-0.25), -0.0); // ES: -0 ; ours: -0 too (0.25<0.5)
     assert_eq!(t262_round(-2.5), -3.0); // ES: -2
-                                        // A7 CHECK#4-#8 (0.5-EPS/4 family, huge odd integers): our f64 round is
-                                        // identity on already-integral values, matching ES; sample two.
+    // A7 CHECK#4-#8 (0.5-EPS/4 family, huge odd integers): our f64 round is
+    // identity on already-integral values, matching ES; sample two.
     let eps = f64::EPSILON;
     let x4 = 0.5 - eps / 4.0;
     assert_eq!(1.0 / t262_round(x4), 1.0 / 0.0);
@@ -724,9 +724,11 @@ fn t262_esid_only_citations_are_declared() {
     // Host-timezone cases: our wall-clock model is a recorded design choice
     // (jsrt::date module doc); the test262 expectation depends on the host
     // timezone, which is exactly what we refuse to read.
-    assert!(VENDORED
-        .iter()
-        .any(|(p, _)| p.ends_with("without-utc-offset.js")));
+    assert!(
+        VENDORED
+            .iter()
+            .any(|(p, _)| p.ends_with("without-utc-offset.js"))
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -937,7 +939,7 @@ fn t262_global_isnan_numbers_diverges_and_is_pinned() {
     }
     // DIVERGENT rows: "0" and "-0" are ES-false but our fold answers true.
     assert!(is_nan_num(0)); // ES: false (a legit numeric zero)
-                            // The Float arm is exact: `(x).is_nan()` — fractional rows stay false.
+    // The Float arm is exact: `(x).is_nan()` — fractional rows stay false.
     for x in [0.000001f64, -0.000001, 1e42, -1e42, f64::INFINITY] {
         assert!(!x.is_nan(), "isNaN(float) is false — Float arm matches ES");
     }
@@ -992,8 +994,8 @@ fn t262_math_max_zeros() {
     assert_eq!(t262_max_i64(&[0, 0]), 0);
     assert_eq!(t262_max_i64(&[0, 0]), 0); // (0, -0) — both coerce to i64 0
     assert_eq!(t262_max_i64(&[0, 0, 0]), 0); // (0, 0, -0)
-                                             // DIVERGENCE (registered: Math min/max coerce args to i64): the -0 SIGN
-                                             // is not modelled, so (-0, -0) yields +0 while ES keeps -0.
+    // DIVERGENCE (registered: Math min/max coerce args to i64): the -0 SIGN
+    // is not modelled, so (-0, -0) yields +0 while ES keeps -0.
     let ours = t262_max_i64(&[0, 0]) as f64;
     assert_eq!(ours, 0.0);
     assert!(ours.is_sign_positive()); // ES: -0 (sign negative)
@@ -1004,8 +1006,8 @@ fn t262_math_min_zeros() {
     // test262: Math/min/zeros.js (esid sec-math.min) — +0 beats -0.
     assert_eq!(t262_min_i64(&[0, 0]), 0); // (0, 0)
     assert_eq!(t262_min_i64(&[0, 0, 0]), 0); // (0, 0, -0)
-                                             // DIVERGENCE (same registration): ES keeps -0 for every mixed/neg-zero
-                                             // row; our i64 fold yields +0.
+    // DIVERGENCE (same registration): ES keeps -0 for every mixed/neg-zero
+    // row; our i64 fold yields +0.
     for pair in [[0i64, 0], [0, 0]] {
         let ours = t262_min_i64(&pair) as f64;
         assert_eq!(ours, 0.0);
@@ -1341,9 +1343,11 @@ fn t262_string_indexof_position_rows_are_esid_only() {
     // argument (ToInteger truncation, NaN -> 0, Infinity -> -1). Our
     // emission has no position slot (registered in the ledger: corpus never
     // passes one), so these rows stay citations.
-    assert!(VENDORED
-        .iter()
-        .any(|(p, _)| *p == "test/built-ins/String/prototype/indexOf/position-tointeger.js"));
+    assert!(
+        VENDORED
+            .iter()
+            .any(|(p, _)| *p == "test/built-ins/String/prototype/indexOf/position-tointeger.js")
+    );
 }
 
 #[test]

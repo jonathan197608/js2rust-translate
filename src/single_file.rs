@@ -21,7 +21,7 @@ use std::path::Path;
 use crate::config::FileKind;
 use crate::config::TranslateConfig;
 use crate::projection::sanitize_struct_name;
-use crate::rust_translator::{translate_route_fn_with_entry, TranslateOutcome};
+use crate::rust_translator::{TranslateOutcome, translate_route_fn_with_entry};
 use crate::{JsFileInfo, SchemaParser, SelectionParser};
 
 /// Tier outcome of translating one JS file.

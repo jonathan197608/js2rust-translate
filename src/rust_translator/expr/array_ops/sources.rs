@@ -221,7 +221,7 @@ pub(crate) fn json_array_source(
             | Some(VarKind::CardJson)
             | Some(VarKind::CardJsonOwned)
             | Some(VarKind::Extra) => {
-                return Ok(Some(format!("{}.as_array()", ctx.rust_name(name))))
+                return Ok(Some(format!("{}.as_array()", ctx.rust_name(name))));
             }
             // Option<serde_json::Value> local (find-result / schema-gap
             // leaf): `.as_ref().and_then(|v| v.as_array())` — an
@@ -230,7 +230,7 @@ pub(crate) fn json_array_source(
                 return Ok(Some(format!(
                     "{}.as_ref().and_then(|v| v.as_array())",
                     ctx.rust_name(name)
-                )))
+                )));
             }
             // L7: JSON-chain leaf local (`results[0]?.CertPhoneNumRels` —
             // typed as a string leaf by the decl but a runtime ARRAY of
@@ -339,13 +339,13 @@ pub(crate) fn json_array_source_mut(
                 return Ok(Some(format!(
                     "{}.as_array_mut()",
                     ctx.rust_name(id.name.as_str())
-                )))
+                )));
             }
             Some(VarKind::JsonFindOpt) => {
                 return Ok(Some(format!(
                     "({}).as_mut().and_then(|v| v.as_array_mut())",
                     ctx.rust_name(id.name.as_str())
-                )))
+                )));
             }
             _ => {}
         }
@@ -630,7 +630,7 @@ pub(in crate::rust_translator::expr) fn translate_json_arr_search(
                     expr_variant_name(arg),
                     snippet(ctx, arg)
                 ),
-            ))
+            ));
         }
     };
 
@@ -657,7 +657,7 @@ pub(in crate::rust_translator::expr) fn translate_json_arr_search(
                 if matches!(method, "filter" | "some" | "find")
                     && e.feature_name() == format!("{method}_pred_await") =>
             {
-                return json_arr_pred_loop(&recv_code, method, arrow, ctx, scope)
+                return json_arr_pred_loop(&recv_code, method, arrow, ctx, scope);
             }
             Err(e) => return Err(e),
         }
@@ -755,7 +755,7 @@ pub(in crate::rust_translator::expr) fn translate_json_arr_map(
                 return Err(TranslateError::unsupported(
                     format!("{}_params", method),
                     format!("{n} params"),
-                ))
+                ));
             }
         }
     };
@@ -869,7 +869,7 @@ pub(in crate::rust_translator::expr) fn translate_json_arr_map(
             return Err(TranslateError::unsupported(
                 format!("{}_map_proj_type", method),
                 format!("mapping returned {}", mapped.ty.name()),
-            ))
+            ));
         }
         // JSON object / array projection: keep the Value.
         JsType::Json => (closure(&mapped.code, "serde_json::Value"), JsType::JsonVec),
@@ -901,7 +901,7 @@ pub(in crate::rust_translator::expr) fn translate_json_arr_map(
             return Err(TranslateError::unsupported(
                 format!("{}_map_proj_type", method),
                 format!("mapping returned {}", mapped.ty.name()),
-            ))
+            ));
         }
     };
     // N24: the callback threw THROUGH the map (its err local received a
@@ -966,7 +966,7 @@ pub(in crate::rust_translator::expr) fn translate_struct_list_search(
             return Err(TranslateError::unsupported(
                 format!("{}_list_root_lost", method),
                 format!("root local `{}` is not a projection", src_root),
-            ))
+            ));
         }
     };
     let _ = struct_name; // containment + schema walks use the tree/links directly
@@ -1149,16 +1149,14 @@ pub(in crate::rust_translator::expr) fn translate_vec_concat(
         // concat of a string list (or vice versa) widens the strings to
         // `Value::String` and yields one `Vec<Value>`
         // (`[...jsonList, ...strList]`, routes/118).
-        (JsType::JsonVec, JsType::VecStr) | (JsType::JsonVec, JsType::StrArr) => {
-            Ok(JsValue::new(
-                format!(
-                    "{{ let mut __cc = {r}.clone(); __cc.extend({a}.iter().map(|s| serde_json::Value::String(s.clone()))); __cc }}",
-                    r = recv.code,
-                    a = other.code
-                ),
-                JsType::JsonVec,
-            ))
-        }
+        (JsType::JsonVec, JsType::VecStr) | (JsType::JsonVec, JsType::StrArr) => Ok(JsValue::new(
+            format!(
+                "{{ let mut __cc = {r}.clone(); __cc.extend({a}.iter().map(|s| serde_json::Value::String(s.clone()))); __cc }}",
+                r = recv.code,
+                a = other.code
+            ),
+            JsType::JsonVec,
+        )),
         (JsType::JsonVec, JsType::JsonVec) => Ok(JsValue::new(
             format!(
                 "{}.iter().cloned().chain({}.iter().cloned()).collect::<Vec<serde_json::Value>>()",

@@ -83,7 +83,7 @@ pub(in crate::rust_translator::expr) fn translate_array_map(
                     expr_variant_name(arg),
                     snippet(ctx, arg)
                 ),
-            ))
+            ));
         }
     };
     // `.map(cb)` / `.map((item, index) => …)`: the second callback param is
@@ -121,7 +121,7 @@ pub(in crate::rust_translator::expr) fn translate_array_map(
                 return Err(TranslateError::unsupported(
                     format!("{}_params", method),
                     format!("{n} params"),
-                ))
+                ));
             }
         }
     };
@@ -156,7 +156,10 @@ pub(in crate::rust_translator::expr) fn translate_array_map(
             };
             let out_code = format!(
                 "{}.as_ref().map(|v| v.iter().{}(|{param}| {body}).collect::<Vec<String>>()).unwrap_or_default()",
-                recv.code, iter_code, param = ctx.rust_name(&param), body = body_code,
+                recv.code,
+                iter_code,
+                param = ctx.rust_name(&param),
+                body = body_code,
             );
             Ok(JsValue::new(out_code, JsType::VecStr))
         }
@@ -273,19 +276,19 @@ fn map_fn_ref_recv(
     let elem_expr = |recv_code: &str, json_recv: bool| -> String {
         if json_recv {
             format!(
-    concat!(
-        "{{ let mut __mapped: Vec<serde_json::Value> = Vec::new(); ",
-        "if let Some(__list) = ({recv}).as_array() {{ for item in __list {{ __mapped.push(match {call} {{ Ok(v) => v, Err(_) => serde_json::Value::Null }}); }} }} __mapped }}"
-    ),
-    recv = recv_code,
-    call = call_code,
-    )
+                concat!(
+                    "{{ let mut __mapped: Vec<serde_json::Value> = Vec::new(); ",
+                    "if let Some(__list) = ({recv}).as_array() {{ for item in __list {{ __mapped.push(match {call} {{ Ok(v) => v, Err(_) => serde_json::Value::Null }}); }} }} __mapped }}"
+                ),
+                recv = recv_code,
+                call = call_code,
+            )
         } else {
             format!(
-    "{{ let mut __mapped: Vec<serde_json::Value> = Vec::new(); for item in ({recv}).iter() {{ __mapped.push(match {call} {{ Ok(v) => v, Err(_) => serde_json::Value::Null }}); }} __mapped }}",
-    recv = recv_code,
-    call = call_code,
-    )
+                "{{ let mut __mapped: Vec<serde_json::Value> = Vec::new(); for item in ({recv}).iter() {{ __mapped.push(match {call} {{ Ok(v) => v, Err(_) => serde_json::Value::Null }}); }} __mapped }}",
+                recv = recv_code,
+                call = call_code,
+            )
         }
     };
     match recv.ty {
@@ -296,13 +299,13 @@ fn map_fn_ref_recv(
             // helper's `Value` result reads back as a JS string
             // (`""` on Err — the JS `undefined`-element coercion).
             let code = format!(
-    concat!(
-        "{{ let mut __mapped: Vec<String> = Vec::new(); ",
-        "for item in ({recv}).iter() {{ match {call} {{ Ok(v) => __mapped.push(v.as_str().unwrap_or(\"\").to_string()), Err(_) => __mapped.push(String::new()) }} }} __mapped }}"
-    ),
-    recv = recv.code,
-    call = call_code,
-    );
+                concat!(
+                    "{{ let mut __mapped: Vec<String> = Vec::new(); ",
+                    "for item in ({recv}).iter() {{ match {call} {{ Ok(v) => __mapped.push(v.as_str().unwrap_or(\"\").to_string()), Err(_) => __mapped.push(String::new()) }} }} __mapped }}"
+                ),
+                recv = recv.code,
+                call = call_code,
+            );
             Ok(JsValue::new(code, JsType::VecStr))
         }
         _ => Err(TranslateError::unsupported(
@@ -338,11 +341,11 @@ fn map_recv_jsonvec(
     if method == "flatMap" {
         if let Some(truthy) = mapped.json_leaf_truthy.as_ref() {
             let out_code = format!(
-    "{}.iter().flat_map(|{param}| {truthy}.as_array().cloned().unwrap_or_default()).collect::<Vec<serde_json::Value>>()",
-    recv.code,
-    param = ctx.rust_name(&param),
-    truthy = truthy,
-    );
+                "{}.iter().flat_map(|{param}| {truthy}.as_array().cloned().unwrap_or_default()).collect::<Vec<serde_json::Value>>()",
+                recv.code,
+                param = ctx.rust_name(&param),
+                truthy = truthy,
+            );
             return Ok(JsValue::new(out_code, JsType::JsonVec));
         }
     }
@@ -350,18 +353,18 @@ fn map_recv_jsonvec(
         // `iter()` yields `&Value`; the closure binds by reference — do
         // NOT destructure with `|&param|` (Value is not Copy).
         match &index_param {
-    Some(idx) => format!(
-    ".iter().enumerate().map(|(__map_idx, {param})| {{ let {idx}: i64 = __map_idx as i64; {body} }}).collect::<Vec<_>>()",
-    param = ctx.rust_name(&param),
-    idx = ctx.rust_name(idx),
-    body = body_code
-    ),
-    None => format!(
-    ".iter().map(|{param}| {body}).collect::<Vec<_>>()",
-    param = ctx.rust_name(&param),
-    body = body_code
-    ),
-    }
+            Some(idx) => format!(
+                ".iter().enumerate().map(|(__map_idx, {param})| {{ let {idx}: i64 = __map_idx as i64; {body} }}).collect::<Vec<_>>()",
+                param = ctx.rust_name(&param),
+                idx = ctx.rust_name(idx),
+                body = body_code
+            ),
+            None => format!(
+                ".iter().map(|{param}| {body}).collect::<Vec<_>>()",
+                param = ctx.rust_name(&param),
+                body = body_code
+            ),
+        }
     };
     let body_code = &mapped.code;
     // N12b: the map body awaits a helper (sync JS helper → async Rust
@@ -380,14 +383,14 @@ fn map_recv_jsonvec(
             _ => JsType::JsonVec,
         };
         return Ok(JsValue::new(
-    format!(
-    "{{ let mut __mapped: Vec<_> = Vec::new(); for {param} in ({recv}).iter() {{ __mapped.push({elem}); }} __mapped }}",
-    param = ctx.rust_name(&param),
-    recv = recv.code,
-    elem = elem,
-    ),
-    out_ty,
-    ));
+            format!(
+                "{{ let mut __mapped: Vec<_> = Vec::new(); for {param} in ({recv}).iter() {{ __mapped.push({elem}); }} __mapped }}",
+                param = ctx.rust_name(&param),
+                recv = recv.code,
+                elem = elem,
+            ),
+            out_ty,
+        ));
     }
     let out_code = match mapped.ty {
         // `o => o.myself?.code` — a string leaf (OptStr). The
@@ -477,7 +480,7 @@ fn map_recv_vecstr(
             return Err(TranslateError::unsupported(
                 format!("{}_leaf", method),
                 format!("mapped element type {} on a string list", other.name()),
-            ))
+            ));
         }
     };
     let body_code = match mapped.ty {
@@ -524,42 +527,42 @@ fn map_recv_strarr(
     // a reference (clippy needless_borrow).
     let recv_code = crate::rust_translator::expr::strip_slice_amp(&recv.code);
     let out_code = match mapped.ty {
-    JsType::Str => format!(
-    "({}).iter().copied().map(|{param}| {body}).collect::<Vec<String>>()",
-    recv_code,
-    param = ctx.rust_name(&param),
-    body = body_code
-    ),
-    // Optional string leaf (`orderData[item]` on a missing key):
-    // JS yields undefined -> Array.join renders "" — fold to "".
-    JsType::OptStr => format!(
-    "({}).iter().copied().map(|{param}| {body}.unwrap_or_default()).collect::<Vec<String>>()",
-    recv_code,
-    param = ctx.rust_name(&param),
-    body = body_code
-    ),
-    JsType::Num => format!(
-    "({}).iter().copied().map(|{param}| {body}).collect::<Vec<i64>>()",
-    recv_code,
-    param = ctx.rust_name(&param),
-    body = body_code
-    ),
-    // Optional JSON element (`order[item]` on a dynamic key the
-    // schema could not resolve): `Option<Value>` -> Value, with
-    // JS `undefined` -> null (routes/42配送异常.js
-    // `cardTypeList.map(item => order[item])`).
-    JsType::OptJson => format!(
-    "({}).iter().copied().map(|{param}| {body}.unwrap_or(serde_json::Value::Null)).collect::<Vec<serde_json::Value>>()",
-    recv_code,
-    param = ctx.rust_name(&param),
-    body = body_code
-    ),
-    _ => format!(
-    "({}).iter().copied().map(|{param}| {body}).collect::<Vec<serde_json::Value>>()",
-    recv_code,
-    param = ctx.rust_name(&param),
-    body = body_code
-    ),
+        JsType::Str => format!(
+            "({}).iter().copied().map(|{param}| {body}).collect::<Vec<String>>()",
+            recv_code,
+            param = ctx.rust_name(&param),
+            body = body_code
+        ),
+        // Optional string leaf (`orderData[item]` on a missing key):
+        // JS yields undefined -> Array.join renders "" — fold to "".
+        JsType::OptStr => format!(
+            "({}).iter().copied().map(|{param}| {body}.unwrap_or_default()).collect::<Vec<String>>()",
+            recv_code,
+            param = ctx.rust_name(&param),
+            body = body_code
+        ),
+        JsType::Num => format!(
+            "({}).iter().copied().map(|{param}| {body}).collect::<Vec<i64>>()",
+            recv_code,
+            param = ctx.rust_name(&param),
+            body = body_code
+        ),
+        // Optional JSON element (`order[item]` on a dynamic key the
+        // schema could not resolve): `Option<Value>` -> Value, with
+        // JS `undefined` -> null (routes/42配送异常.js
+        // `cardTypeList.map(item => order[item])`).
+        JsType::OptJson => format!(
+            "({}).iter().copied().map(|{param}| {body}.unwrap_or(serde_json::Value::Null)).collect::<Vec<serde_json::Value>>()",
+            recv_code,
+            param = ctx.rust_name(&param),
+            body = body_code
+        ),
+        _ => format!(
+            "({}).iter().copied().map(|{param}| {body}).collect::<Vec<serde_json::Value>>()",
+            recv_code,
+            param = ctx.rust_name(&param),
+            body = body_code
+        ),
     };
     let out_ty = match mapped.ty {
         JsType::Str | JsType::OptStr => JsType::VecStr,
@@ -641,7 +644,7 @@ fn map_recv_optlist(
             return Err(TranslateError::unsupported(
                 "struct_list_map_leaf",
                 format!("mapped element type {}", other.name()),
-            ))
+            ));
         }
     };
     let out_code = format!(

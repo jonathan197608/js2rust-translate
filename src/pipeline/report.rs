@@ -109,7 +109,7 @@ pub(in crate::pipeline) fn write_fn_stats_report(
     helper_fail_map: &HashMap<String, (String, String, String)>,
     output_dir: &Path,
 ) -> crate::fn_stats::FnTierReport {
-    let fn_stats_report = {
+    {
         let corpus_files: Vec<String> = all_files.iter().map(|f| f.rel_path.clone()).collect();
         let report = crate::fn_stats::FnTierReport::build(
             symtab,
@@ -144,8 +144,7 @@ pub(in crate::pipeline) fn write_fn_stats_report(
         fs::write(&md_path, md).expect("Failed to write fn_tier_report.md");
         println!("Generated {}", md_path.display());
         report
-    };
-    fn_stats_report
+    }
 }
 
 pub(in crate::pipeline) fn print_gate_diagnostic(

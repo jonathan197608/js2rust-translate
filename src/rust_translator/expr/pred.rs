@@ -332,7 +332,7 @@ pub(super) fn pred_bool_inner(
                     pred.ty.name(),
                     line_of(ctx.source, span.start)
                 ),
-            ))
+            ));
         }
         _ => crate::rust_translator::expr::unwrap_outer_parens(&pred.truthy()).to_string(),
     };

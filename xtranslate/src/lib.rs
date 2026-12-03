@@ -20,6 +20,9 @@
 //!   cargo xtranslate expand  --manifest <Cargo.toml> [--target lib|<bin>|all]
 //!   cargo xtranslate version
 
+// Edition 2024 let-chain nag — see the note in the root crate's lib.rs.
+#![allow(clippy::collapsible_if)]
+
 pub mod codegen;
 pub mod expand;
 pub mod infer;

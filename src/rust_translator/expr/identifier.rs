@@ -35,7 +35,7 @@ pub(super) fn translate_identifier(
         Some(VarKind::OptStr) => return Ok(JsValue::new(ctx.rust_name(name), JsType::OptStr)),
         Some(VarKind::OptNum) => return Ok(JsValue::new(ctx.rust_name(name), JsType::OptNum)),
         Some(VarKind::OptStrArr) => {
-            return Ok(JsValue::new(ctx.rust_name(name), JsType::OptStrArr))
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::OptStrArr));
         }
         // Struct-list local (e.g. `attr_list`): bare reference keeps the
         // list type 鈥?truthiness/length work like OptStrArr; find/some/
@@ -51,13 +51,13 @@ pub(super) fn translate_identifier(
         // is_some (JsType::OptStruct).
         Some(VarKind::StructElemOwned { root, path }) => {
             return Ok(JsValue::new(ctx.rust_name(name), JsType::OptStruct)
-                .with_elem_chain(root.clone(), path.clone()))
+                .with_elem_chain(root.clone(), path.clone()));
         }
         // S2 typed entry binding: bare use is the Option<Struct> itself —
         // truthiness = is_some; member access resolves through finish_chain's
         // TypedStruct arm.
         Some(VarKind::TypedStruct { .. }) => {
-            return Ok(JsValue::new(ctx.rust_name(name), JsType::OptStruct))
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::OptStruct));
         }
         // Closure parameter over a struct list 鈥?inside the predicate the
         // parameter is a reference to the element; bare use only happens
@@ -79,14 +79,14 @@ pub(super) fn translate_identifier(
         // Closure parameter over Vec<String> 鈥?`&String` reference inside
         // iter().find(|d| ...). Strict_eq handles the comparison.
         Some(VarKind::ClosureStrElem) => {
-            return Ok(JsValue::new(ctx.rust_name(name), JsType::VecStrElem))
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::VecStrElem));
         }
         Some(VarKind::VecStr) => return Ok(JsValue::new(ctx.rust_name(name), JsType::VecStr)),
         Some(VarKind::StrSet) => return Ok(JsValue::new(ctx.rust_name(name), JsType::StrSet)),
         Some(VarKind::StrMap) => return Ok(JsValue::new(ctx.rust_name(name), JsType::StrMap)),
         Some(VarKind::JsonMap) => return Ok(JsValue::new(ctx.rust_name(name), JsType::JsonMap)),
         Some(VarKind::Operator { .. }) => {
-            return Ok(JsValue::new(ctx.rust_name(name), JsType::Any))
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::Any));
         }
         Some(VarKind::Extra) => return Ok(JsValue::new(ctx.rust_name(name), JsType::Any)),
         // An `&serde_json::Value` lib-fn param is a REFERENCE (ref-set):
@@ -103,17 +103,17 @@ pub(super) fn translate_identifier(
         // pair_split result 鈥?bare use is rare (the corpus only member-accesses
         // the configured keys, which go through finish_chain); opaque JSON.
         Some(VarKind::SplitPair { .. }) => {
-            return Ok(JsValue::new(ctx.rust_name(name), JsType::Json))
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::Json));
         }
         // literal-const local 鈥?a `&str` JSON-text local; use it directly.
         Some(VarKind::JsonTextLocal) => {
-            return Ok(JsValue::new(ctx.rust_name(name), JsType::Str).with_borrowed_str())
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::Str).with_borrowed_str());
         }
         // iter_callback callback param 鈥?a &Value card object; bare reference
         // only appears as a chain root (member access goes through
         // finish_chain's CardJson arm).
         Some(VarKind::CardJson) => {
-            return Ok(JsValue::new(ctx.rust_name(name), JsType::Json).with_borrowed_str())
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::Json).with_borrowed_str());
         }
         // The OWNED element sibling (map-writes / thunk LIST / entries
         // value binding): a bare use is a moved `Value`, not a `&Value`.
@@ -121,7 +121,7 @@ pub(super) fn translate_identifier(
         // JSON-array find result (Option<Value>) and filter result
         // (Vec<Value>) locals 鈥?bare references carry their types.
         Some(VarKind::JsonFindOpt) => {
-            return Ok(JsValue::new(ctx.rust_name(name), JsType::OptJson))
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::OptJson));
         }
         Some(VarKind::JsonVec) => return Ok(JsValue::new(ctx.rust_name(name), JsType::JsonVec)),
         // JSON-chain leaf local 鈥?bare references read the bound
@@ -135,7 +135,7 @@ pub(super) fn translate_identifier(
         // `json_leaf_truthy.is_some()`.
         Some(VarKind::JsonLeaf { keep }) => {
             return Ok(JsValue::new(ctx.rust_name(name), JsType::OptStr)
-                .with_json_leaf_truthy(format!("{}.unwrap_or(serde_json::Value::Null)", keep)))
+                .with_json_leaf_truthy(format!("{}.unwrap_or(serde_json::Value::Null)", keep)));
         }
         Some(VarKind::Projection { .. }) => {
             // A bare projection reference (`order` alone) 鈥?used only as the
@@ -156,7 +156,7 @@ pub(super) fn translate_identifier(
         // whose leaf is a nullable string. Only `.length` is meaningful as a
         // member; anything else is rejected in `finish_chain`.
         Some(VarKind::VecOptStr) => {
-            return Ok(JsValue::new(ctx.rust_name(name), JsType::VecOptStr))
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::VecOptStr));
         }
         // A `clear_method` callback's counting receiver exists only as the
         // receiver of its own conditional method 鈥?it has no value.
@@ -164,7 +164,7 @@ pub(super) fn translate_identifier(
             return Err(TranslateError::unsupported(
                 "template_clear_receiver",
                 format!("`{name}` used as a value"),
-            ))
+            ));
         }
         None => {}
     }

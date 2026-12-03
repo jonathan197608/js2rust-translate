@@ -24,7 +24,7 @@ use super::env::{
 };
 use super::error::TranslateError;
 use super::expr::{rust_ident, translate_expr};
-use super::jsvalue::{rust_string_lit, JsType, JsValue};
+use super::jsvalue::{JsType, JsValue, rust_string_lit};
 use super::line_of;
 
 mod assign;

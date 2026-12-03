@@ -40,7 +40,7 @@ pub(super) fn translate_math_call(
                     return Err(TranslateError::unknown_call(
                         "Math.round",
                         format!("arg type: {}", arg.ty.name()),
-                    ))
+                    ));
                 }
             };
             Ok(JsValue::new(val, JsType::Num))
@@ -59,7 +59,7 @@ pub(super) fn translate_math_call(
                     return Err(TranslateError::unknown_call(
                         "Math.floor",
                         format!("arg type: {}", arg.ty.name()),
-                    ))
+                    ));
                 }
             };
             Ok(JsValue::new(val, JsType::Num))
@@ -73,7 +73,7 @@ pub(super) fn translate_math_call(
                     return Err(TranslateError::unknown_call(
                         "Math.ceil",
                         format!("arg type: {}", arg.ty.name()),
-                    ))
+                    ));
                 }
             };
             Ok(JsValue::new(val, JsType::Num))
@@ -89,7 +89,7 @@ pub(super) fn translate_math_call(
                     return Err(TranslateError::unknown_call(
                         "Math.abs",
                         format!("arg type: {}", arg.ty.name()),
-                    ))
+                    ));
                 }
             };
             Ok(JsValue::new(val, ty))
@@ -137,7 +137,7 @@ pub(super) fn translate_math_call(
                         return Err(TranslateError::unknown_call(
                             format!("Math.{}", method),
                             format!("arg type: {}", arg.ty.name()),
-                        ))
+                        ));
                     }
                 };
             Ok(JsValue::new(val, JsType::Float))
@@ -158,7 +158,7 @@ pub(super) fn translate_math_call(
                     return Err(TranslateError::unknown_call(
                         "Math.pow",
                         format!("base type: {}", b.ty.name()),
-                    ))
+                    ));
                 }
             };
             let e_code = match e.ty {
@@ -168,7 +168,7 @@ pub(super) fn translate_math_call(
                     return Err(TranslateError::unknown_call(
                         "Math.pow",
                         format!("exponent type: {}", e.ty.name()),
-                    ))
+                    ));
                 }
             };
             Ok(JsValue::new(
@@ -386,7 +386,7 @@ pub(super) fn translate_error_new(
             return Err(TranslateError::unsupported(
                 "expr_new_error",
                 snippet(ctx, full_expr),
-            ))
+            ));
         }
     };
     Ok(JsValue::new(code, JsType::Str))
@@ -512,7 +512,7 @@ pub(super) fn translate_set_new(
             return Err(TranslateError::unsupported(
                 "set_new_arg_type",
                 format!("new Set(arg) arg type: {}", v.ty.name()),
-            ))
+            ));
         }
     };
     Ok(JsValue::new(
@@ -931,7 +931,7 @@ pub(super) fn translate_route_constructor(
                     return Err(TranslateError::unsupported(
                         "route_ctor_arg_type",
                         format!("{name} route arg: {}", route_val.ty.name()),
-                    ))
+                    ));
                 }
             };
             format!(

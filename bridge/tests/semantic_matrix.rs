@@ -81,13 +81,27 @@ fn cases() -> Vec<Case> {
         c("jsrt.date.parse", "iso-date", r#"["2026-06-01"]"#),
         c("jsrt.date.parse", "iso-t-sep", r#"["2026-06-01T12:30:45"]"#),
         c("jsrt.date.parse", "space-sep", r#"["2026-06-01 12:30:45"]"#),
-        c("jsrt.date.parse", "msec-suffix-ignored", r#"["2026-06-01T12:30:45.678"]"#),
-        c("jsrt.date.parse", "z-suffix-ignored", r#"["2026-06-01T12:30:45Z"]"#),
-        c("jsrt.date.parse",
-          "offset-suffix-ignored",
-          r#"["2026-06-01T20:00:00.999+08:00"]"#),
+        c(
+            "jsrt.date.parse",
+            "msec-suffix-ignored",
+            r#"["2026-06-01T12:30:45.678"]"#,
+        ),
+        c(
+            "jsrt.date.parse",
+            "z-suffix-ignored",
+            r#"["2026-06-01T12:30:45Z"]"#,
+        ),
+        c(
+            "jsrt.date.parse",
+            "offset-suffix-ignored",
+            r#"["2026-06-01T20:00:00.999+08:00"]"#,
+        ),
         c("jsrt.date.parse", "short-form-no-time", r#"["20260601"]"#),
-        c("jsrt.date.parse", "nonpadded-month-fails", r#"["2026-6-01"]"#),
+        c(
+            "jsrt.date.parse",
+            "nonpadded-month-fails",
+            r#"["2026-6-01"]"#,
+        ),
         c("jsrt.date.parse", "pre-1970", r#"["1969-12-31"]"#),
         c("jsrt.date.parse", "invalid-text", r#"["bad"]"#),
         c("jsrt.date.parse", "empty", r#"[""]"#),
@@ -96,18 +110,24 @@ fn cases() -> Vec<Case> {
         // strings (the ISO production requires a valid date); our parse
         // forwards into the MakeDay rolling core, so a 30th of February
         // becomes 2nd of March, and month 13 becomes January next year.
-        cd("jsrt.date.parse",
-           "invalid-day-02-30-rolls",
-           r#"["2026-02-30"]"#,
-           "ES 21.4.1.2: NaN (ISO production requires a valid date)"),
-        cd("jsrt.date.parse",
-           "invalid-month-13-rolls",
-           r#"["2026-13-01"]"#,
-           "ES 21.4.1.2: NaN"),
-        cd("jsrt.date.parse",
-           "day-0-prev-month",
-           r#"["2026-03-00"]"#,
-           "ES 21.4.1.2: NaN"),
+        cd(
+            "jsrt.date.parse",
+            "invalid-day-02-30-rolls",
+            r#"["2026-02-30"]"#,
+            "ES 21.4.1.2: NaN (ISO production requires a valid date)",
+        ),
+        cd(
+            "jsrt.date.parse",
+            "invalid-month-13-rolls",
+            r#"["2026-13-01"]"#,
+            "ES 21.4.1.2: NaN",
+        ),
+        cd(
+            "jsrt.date.parse",
+            "day-0-prev-month",
+            r#"["2026-03-00"]"#,
+            "ES 21.4.1.2: NaN",
+        ),
         // ---------------- date.to_iso : instant clusters ----------------
         // args are all STRINGS (as_str_list contract); to_iso parses i64.
         c("jsrt.date.to_iso", "epoch", r#"["0"]"#),
@@ -125,7 +145,11 @@ fn cases() -> Vec<Case> {
         c("jsrt.date.day", "pre-1970", r#"["-1000", "0"]"#),
         // The same instant with tz +8 crosses the year boundary: local
         // 1970-01-01 07:59:59 — the year must roll to 1970.
-        c("jsrt.date.year", "year-boundary-tz-shift", r#"["-1000", "28800"]"#),
+        c(
+            "jsrt.date.year",
+            "year-boundary-tz-shift",
+            r#"["-1000", "28800"]"#,
+        ),
         c("jsrt.date.hour", "epoch-zero", r#"["0", "28800"]"#),
         // Batch E: minute / second getters and the component_set dispatcher
         // (setMinutes/setSeconds keep the unnamed parts, ES 21.4.4.24/.26).
@@ -136,46 +160,129 @@ fn cases() -> Vec<Case> {
         c("jsrt.date.second", "second-59", r#"["59000", "0"]"#),
         // setMinutes(75) rolls into the next hour (4500000 ms);
         // setSeconds(61) rolls into the next minute (61000 ms).
-        c("jsrt.date.component_set", "set-minutes-roll", r#"["0", "setMinutes", "75"]"#),
-        c("jsrt.date.component_set", "set-seconds-roll", r#"["0", "setSeconds", "61"]"#),
+        c(
+            "jsrt.date.component_set",
+            "set-minutes-roll",
+            r#"["0", "setMinutes", "75"]"#,
+        ),
+        c(
+            "jsrt.date.component_set",
+            "set-seconds-roll",
+            r#"["0", "setSeconds", "61"]"#,
+        ),
         // The leap day itself must not roll forward to 1 March.
-        c("jsrt.date.month", "leap-day", r#"["1709164800000", "28800"]"#),
+        c(
+            "jsrt.date.month",
+            "leap-day",
+            r#"["1709164800000", "28800"]"#,
+        ),
         c("jsrt.date.day", "leap-day", r#"["1709164800000", "28800"]"#),
         // The day after the leap day.
-        c("jsrt.date.day", "month-rollover", r#"["1709251200000", "28800"]"#),
+        c(
+            "jsrt.date.day",
+            "month-rollover",
+            r#"["1709251200000", "28800"]"#,
+        ),
         c("jsrt.date.milli", "sub-second", r#"["1234", "0"]"#),
         // setMonth(1, 0) on 2024-02-29 -> 2024-01-31: day 0 rolls back to the
         // last day of the previous month (ES 21.4.4.22 MakeDay).
-        c("jsrt.date.set_month", "day-zero-rollover", r#"["1709164800000", "1", "0", "28800"]"#),
+        c(
+            "jsrt.date.set_month",
+            "day-zero-rollover",
+            r#"["1709164800000", "1", "0", "28800"]"#,
+        ),
         // setFullYear(2023) on 2024-02-29 -> 2023-03-01 (29 Feb does not
         // exist in 2023; MakeDay rolls the overflow forward).
-        c("jsrt.date.set_year", "leap-day-into-nonleap", r#"["1709164800000", "2023", "28800"]"#),
+        c(
+            "jsrt.date.set_year",
+            "leap-day-into-nonleap",
+            r#"["1709164800000", "2023", "28800"]"#,
+        ),
         // setDate(0) on 2024-03-15 -> 2024-02-29: day 0 is the last day of
         // the previous month, and 2024 is a leap year (ES 21.4.4.20 MakeDay).
-        c("jsrt.date.set_day", "day-zero-rollback-leap", r#"["1710460800000", "0", "28800"]"#),
+        c(
+            "jsrt.date.set_day",
+            "day-zero-rollback-leap",
+            r#"["1710460800000", "0", "28800"]"#,
+        ),
         // setDate(31) on 2024-04-15 -> 2024-05-01: April has 30 days, the
         // overflow rolls into the next month.
-        c("jsrt.date.set_day", "day-overflow-rolls", r#"["1713139200000", "31", "28800"]"#),
+        c(
+            "jsrt.date.set_day",
+            "day-overflow-rolls",
+            r#"["1713139200000", "31", "28800"]"#,
+        ),
         // setHours(23,59,59,999) replaces the whole time-of-day.
-        c("jsrt.date.set_hours", "time-of-day-replace", r#"["1710460800000", "23", "59", "59", "999", "0"]"#),
+        c(
+            "jsrt.date.set_hours",
+            "time-of-day-replace",
+            r#"["1710460800000", "23", "59", "59", "999", "0"]"#,
+        ),
         // setHours(24,0,0,0) rolls into the next day's midnight (MakeTime
         // carries hour 24 the same way ES does).
-        c("jsrt.date.set_hours", "hour-24-rolls-day", r#"["1710460800000", "24", "0", "0", "0", "0"]"#),
+        c(
+            "jsrt.date.set_hours",
+            "hour-24-rolls-day",
+            r#"["1710460800000", "24", "0", "0", "0", "0"]"#,
+        ),
         // ---------------- prelude codecs ----------------
-        c("prelude.encode_uri_component", "unreserved", r#"["aZ0-_.!~*'()"]"#),
-        c("prelude.encode_uri_component", "ascii-text", r#"["a b&c=d/e?f"]"#),
-        c("prelude.encode_uri_component", "cjk-utf8-bytes", r#"["中"]"#),
-        c("prelude.encode_uri_component", "percent-encodes-itself", r#"["100%"]"#),
+        c(
+            "prelude.encode_uri_component",
+            "unreserved",
+            r#"["aZ0-_.!~*'()"]"#,
+        ),
+        c(
+            "prelude.encode_uri_component",
+            "ascii-text",
+            r#"["a b&c=d/e?f"]"#,
+        ),
+        c(
+            "prelude.encode_uri_component",
+            "cjk-utf8-bytes",
+            r#"["中"]"#,
+        ),
+        c(
+            "prelude.encode_uri_component",
+            "percent-encodes-itself",
+            r#"["100%"]"#,
+        ),
         c("prelude.encode_uri_component", "empty", r#"[""]"#),
-        c("prelude.decode_uri_component", "upper-hex", r#"["%E4%B8%AD"]"#),
-        c("prelude.decode_uri_component", "lower-hex", r#"["%e4%b8%ad"]"#),
-        c("prelude.decode_uri_component", "truncated-run", r#"["%E4%B8"]"#),
-        c("prelude.decode_uri_component", "bare-percent", r#"["100%"]"#),
-        c("prelude.decode_uri_component", "nonhex-digits", r#"["%G1"]"#),
-        c("prelude.decode_uri_component", "non-utf8-bytes", r#"["%FF"]"#),
+        c(
+            "prelude.decode_uri_component",
+            "upper-hex",
+            r#"["%E4%B8%AD"]"#,
+        ),
+        c(
+            "prelude.decode_uri_component",
+            "lower-hex",
+            r#"["%e4%b8%ad"]"#,
+        ),
+        c(
+            "prelude.decode_uri_component",
+            "truncated-run",
+            r#"["%E4%B8"]"#,
+        ),
+        c(
+            "prelude.decode_uri_component",
+            "bare-percent",
+            r#"["100%"]"#,
+        ),
+        c(
+            "prelude.decode_uri_component",
+            "nonhex-digits",
+            r#"["%G1"]"#,
+        ),
+        c(
+            "prelude.decode_uri_component",
+            "non-utf8-bytes",
+            r#"["%FF"]"#,
+        ),
         c("prelude.decode_uri_component", "plain", r#"["plain"]"#),
-        c("prelude.decode_uri_component", "roundtrip-cjk",
-          r#"["%E8%AE%A2%E5%8D%95%E7%BC%96%E7%A0%81%20E100%25%26%3F"]"#),
+        c(
+            "prelude.decode_uri_component",
+            "roundtrip-cjk",
+            r#"["%E8%AE%A2%E5%8D%95%E7%BC%96%E7%A0%81%20E100%25%26%3F"]"#,
+        ),
         c("prelude.escape", "verbatim-set", r#"["aZ0@*_+-./"]"#),
         c("prelude.escape", "latin1-xx", r#"["é"]"#),
         c("prelude.escape", "bmp-uxxxx", r#"["中"]"#),
@@ -187,36 +294,108 @@ fn cases() -> Vec<Case> {
         c("prelude.unescape", "nonhex", r#"["%G1"]"#),
         // Corpus idiom's true reading of CJK: one Latin-1 char per UTF-8 byte
         // U+00E4 U+00B8 U+00AD — the soft hyphen is cluster-relevant.
-        c("prelude.unescape", "cjk-encode-then-unescape", r#"["%E4%B8%AD"]"#),
+        c(
+            "prelude.unescape",
+            "cjk-encode-then-unescape",
+            r#"["%E4%B8%AD"]"#,
+        ),
         // ---------------- jsrt.regex : pattern clusters ----------------
-        c("jsrt.regex.test", "phone-shape", r#"["13800138000", "^1[0-9]{10}$"]"#),
-        c("jsrt.regex.test", "invalid-pattern-false", r#"["anything", "^(unclosed"]"#),
+        c(
+            "jsrt.regex.test",
+            "phone-shape",
+            r#"["13800138000", "^1[0-9]{10}$"]"#,
+        ),
+        c(
+            "jsrt.regex.test",
+            "invalid-pattern-false",
+            r#"["anything", "^(unclosed"]"#,
+        ),
         c("jsrt.regex.test", "empty-pattern", r#"["abc", ""]"#),
-        c("jsrt.regex.captures", "with-groups", r#"["order-12345-x", "order-(\\d+)-(\\w+)"]"#),
-        c("jsrt.regex.captures", "alternation-null-group", r#"["a", "(a)|(b)"]"#),
-        c("jsrt.regex.captures", "lazy-first", r#"["<a><b>", "<(.*?)>"]"#),
-        c("jsrt.regex.captures", "greedy-span", r#"["<a><b>", "<(.*)>"]"#),
-        c("jsrt.regex.captures", "no-hit", r#"["nope", "order-(\\d+)"]"#),
+        c(
+            "jsrt.regex.captures",
+            "with-groups",
+            r#"["order-12345-x", "order-(\\d+)-(\\w+)"]"#,
+        ),
+        c(
+            "jsrt.regex.captures",
+            "alternation-null-group",
+            r#"["a", "(a)|(b)"]"#,
+        ),
+        c(
+            "jsrt.regex.captures",
+            "lazy-first",
+            r#"["<a><b>", "<(.*?)>"]"#,
+        ),
+        c(
+            "jsrt.regex.captures",
+            "greedy-span",
+            r#"["<a><b>", "<(.*)>"]"#,
+        ),
+        c(
+            "jsrt.regex.captures",
+            "no-hit",
+            r#"["nope", "order-(\\d+)"]"#,
+        ),
         c("jsrt.regex.captures", "empty-pattern", r#"["abc", ""]"#),
-        c("jsrt.regex.replace", "dollar1", r#"["ab12cd", "(\\d+)", "<$1>"]"#),
-        c("jsrt.regex.replace", "two-groups-swapped", r#"["ab12cd34", "(\\d)(\\d)", "[$2$1]"]"#),
-        c("jsrt.regex.replace", "no-match", r#"["no digits", "\\d", "_"]"#),
-        c("jsrt.regex.replace", "invalid-unchanged", r#"["a1", "(", "_"]"#),
+        c(
+            "jsrt.regex.replace",
+            "dollar1",
+            r#"["ab12cd", "(\\d+)", "<$1>"]"#,
+        ),
+        c(
+            "jsrt.regex.replace",
+            "two-groups-swapped",
+            r#"["ab12cd34", "(\\d)(\\d)", "[$2$1]"]"#,
+        ),
+        c(
+            "jsrt.regex.replace",
+            "no-match",
+            r#"["no digits", "\\d", "_"]"#,
+        ),
+        c(
+            "jsrt.regex.replace",
+            "invalid-unchanged",
+            r#"["a1", "(", "_"]"#,
+        ),
         c("jsrt.regex.split", "multi-digit", r#"["a1b22c", "\\d+"]"#),
         c("jsrt.regex.split", "no-match", r#"["plain", "\\d+"]"#),
-        cd("jsrt.regex.split",
-           "regex-groups-not-interleaved",
-           r#"["a1b2c", "(\\d)"]"#,
-           "ES 22.1.3.23: with a capture group the JS result interleaves the groups — ['a','1','b','2','c'] vs ours ['a','b','c']"),
-        c("jsrt.regex.exec", "state-slots-multibyte",
-          r#"["a<span>x</span>中文<span>y</span>", "<span[^>]*>", "0"]"#),
-        c("jsrt.regex.exec", "zero-width-advances", r#"["aab", "b*", "0"]"#),
-        c("jsrt.regex.exec", "negative-lastindex", r#"["s", "x*", "-1"]"#),
-        c("jsrt.regex.match_all", "global-scan", r#"["<span>a</span><span>b</span>", "</?span[^>]*>"]"#),
-        c("jsrt.regex.match_all", "no-hit-none", r#"["plain", "</?span[^>]*>"]"#),
+        cd(
+            "jsrt.regex.split",
+            "regex-groups-not-interleaved",
+            r#"["a1b2c", "(\\d)"]"#,
+            "ES 22.1.3.23: with a capture group the JS result interleaves the groups — ['a','1','b','2','c'] vs ours ['a','b','c']",
+        ),
+        c(
+            "jsrt.regex.exec",
+            "state-slots-multibyte",
+            r#"["a<span>x</span>中文<span>y</span>", "<span[^>]*>", "0"]"#,
+        ),
+        c(
+            "jsrt.regex.exec",
+            "zero-width-advances",
+            r#"["aab", "b*", "0"]"#,
+        ),
+        c(
+            "jsrt.regex.exec",
+            "negative-lastindex",
+            r#"["s", "x*", "-1"]"#,
+        ),
+        c(
+            "jsrt.regex.match_all",
+            "global-scan",
+            r#"["<span>a</span><span>b</span>", "</?span[^>]*>"]"#,
+        ),
+        c(
+            "jsrt.regex.match_all",
+            "no-hit-none",
+            r#"["plain", "</?span[^>]*>"]"#,
+        ),
         // ---------------- js_template_stringify ----------------
-        c("jsrt.misc.js_template_stringify", "nested",
-          r#"[{"a":"x\ny","b":[ "s\tt", 1, true, null ],"c":{"k":"v"}}]"#),
+        c(
+            "jsrt.misc.js_template_stringify",
+            "nested",
+            r#"[{"a":"x\ny","b":[ "s\tt", 1, true, null ],"c":{"k":"v"}}]"#,
+        ),
         c("jsrt.misc.js_template_stringify", "empty-string", r#"[""]"#),
         // ---------------- jsrt.misc.parse_int / parse_float (Number 族修复 B1) ---
         // ES 19.2.4/19.2.5: TrimString, sign, longest radix-10 prefix, NaN
@@ -229,7 +408,11 @@ fn cases() -> Vec<Case> {
         c("jsrt.misc.parse_int", "hex-auto-radix", r#"["0x10", "0"]"#),
         // Explicit radix 10 does NOT auto-hex: the 0x prefix is not
         // stripped, so the leading `0` parses and the x stops it.
-        c("jsrt.misc.parse_int", "hex-prefix-radix10", r#"["0x10", "10"]"#),
+        c(
+            "jsrt.misc.parse_int",
+            "hex-prefix-radix10",
+            r#"["0x10", "10"]"#,
+        ),
         c("jsrt.misc.parse_int", "zero-literal", r#"["0", "0"]"#),
         c("jsrt.misc.parse_float", "prefix-junk", r#"["1.5元"]"#),
         c("jsrt.misc.parse_float", "leading-ws", r#"["  1.5"]"#),
@@ -242,13 +425,29 @@ fn cases() -> Vec<Case> {
         // cells are the point (a CJK char is 3 UTF-8 bytes but 1 unit;
         // byte offsets from str::find were wrong). BMP-exact; astral chars
         // count 1 vs 2 units (registered).
-        c("jsrt.misc.index_of_units", "ascii-hit", r#"["abcXdef", "X"]"#),
+        c(
+            "jsrt.misc.index_of_units",
+            "ascii-hit",
+            r#"["abcXdef", "X"]"#,
+        ),
         c("jsrt.misc.index_of_units", "cjk-hit", r#"["中文X文", "X"]"#),
-        c("jsrt.misc.index_of_units", "cjk-needle", r#"["张三李四", "李四"]"#),
+        c(
+            "jsrt.misc.index_of_units",
+            "cjk-needle",
+            r#"["张三李四", "李四"]"#,
+        ),
         c("jsrt.misc.index_of_units", "absent", r#"["abc", "z"]"#),
         c("jsrt.misc.index_of_units", "empty-needle", r#"["abc", ""]"#),
-        c("jsrt.misc.last_index_of_units", "ascii-last", r#"["a.b.c", "."]"#),
-        c("jsrt.misc.last_index_of_units", "cjk-last", r#"["中.文.字", "."]"#),
+        c(
+            "jsrt.misc.last_index_of_units",
+            "ascii-last",
+            r#"["a.b.c", "."]"#,
+        ),
+        c(
+            "jsrt.misc.last_index_of_units",
+            "cjk-last",
+            r#"["中.文.字", "."]"#,
+        ),
         c("jsrt.misc.last_index_of_units", "absent", r#"["abc", "."]"#),
         // ES 22.1.3.32: JS TrimString set — U+FEFF (BOM) IS trimmed, U+0085 is
         // NOT (str::trim does the opposite on both).
@@ -261,42 +460,70 @@ fn cases() -> Vec<Case> {
         c("emitted.json.parse", "object", r#"["{\"a\":1}"]"#),
         c("emitted.json.parse", "scalar-str", r#"["\"s\""]"#),
         c("emitted.json.parse", "malformed-fold-null", r#"["{oops"]"#),
-        c("emitted.json.parse", "overflow-1e400-fold-null", r#"["1e400"]"#),
-        c("emitted.json.parse", "leading-blank-ok", r#"["  {\"a\":1} "]"#),
-        cd("emitted.json.parse",
-           "malformed-syntaxerror",
-           r#"["{oops"]"#,
-           "ES 25.5.2: SyntaxError; folded to Null — already pinned by the anchor note"),
+        c(
+            "emitted.json.parse",
+            "overflow-1e400-fold-null",
+            r#"["1e400"]"#,
+        ),
+        c(
+            "emitted.json.parse",
+            "leading-blank-ok",
+            r#"["  {\"a\":1} "]"#,
+        ),
+        cd(
+            "emitted.json.parse",
+            "malformed-syntaxerror",
+            r#"["{oops"]"#,
+            "ES 25.5.2: SyntaxError; folded to Null — already pinned by the anchor note",
+        ),
         // ---------------- emitted JSON.stringify (serde_json::to_string) ---
         // The emitter is `serde_json::to_string(&value).unwrap_or_default()`;
         // args are the bare VALUE (like js_template_stringify), not strings.
         c("emitted.json.stringify", "object", r#"[{"a":1}]"#),
         c("emitted.json.stringify", "scalar-str", r#"["s"]"#),
-        c("emitted.json.stringify", "nested", r#"[{"a":[1,{"b":null}]}]"#),
+        c(
+            "emitted.json.stringify",
+            "nested",
+            r#"[{"a":[1,{"b":null}]}]"#,
+        ),
         c("emitted.json.stringify", "control-char", r#"["\u0001"]"#),
         c("emitted.json.stringify", "cjk", r#"["中文"]"#),
         // 2026-11-26 preserve_order: Value::Object keeps insertion order, so
         // this row is now an EXACT match with ES 25.5.4 — the former
         // divergence (BTreeMap sorted {"a":2,"b":1}) was closed by enabling
         // serde_json's preserve_order across the bridge/corpus crates.
-        c("emitted.json.stringify", "key-order-insertion", r#"[{"b":1,"a":2}]"#),
-        cd("emitted.json.stringify",
-           "integral-float-text",
-           r#"[1.0]"#,
-           "ES 24.3.2.3 Number::toString: JSON.stringify(1) === \"1\"; serde_json prints the f64 as \"1.0\""),
+        c(
+            "emitted.json.stringify",
+            "key-order-insertion",
+            r#"[{"b":1,"a":2}]"#,
+        ),
+        cd(
+            "emitted.json.stringify",
+            "integral-float-text",
+            r#"[1.0]"#,
+            "ES 24.3.2.3 Number::toString: JSON.stringify(1) === \"1\"; serde_json prints the f64 as \"1.0\"",
+        ),
         // ---------------- emitted new Set / new Map --------------------------
         // `new Set(src)` lowers to a Vec<String> dedup (string-coerced);
         // `new Map()` to Vec<(String,String)> with string keys (upsert).
         c("emitted.new.set", "string-order", r#"[["b","a","b"]]"#),
-        cd("emitted.new.set",
-           "mixed-types-collapse",
-           r#"[[1,"1",2]]"#,
-           "ES 24.2.1.1: Set compares by SameValueZero — [1,\"1\",2] stays three entries; our string-coerced Vec<String> folds it to [\"\",\"1\"] (non-string element -> \"\")"),
-        c("emitted.new.map", "string-upsert", r#"[[["k","v1"],["k","v2"]]]"#),
-        cd("emitted.new.map",
-           "numeric-and-string-key-collapse",
-           r#"[[[1,"a"],["1","b"]]]"#,
-           "ES 24.1: keys keep identity — 1 and \"1\" are two distinct entries (size 2); Vec<(String,String)> stringifies the key and upserts both into one (last wins)"),
+        cd(
+            "emitted.new.set",
+            "mixed-types-collapse",
+            r#"[[1,"1",2]]"#,
+            "ES 24.2.1.1: Set compares by SameValueZero — [1,\"1\",2] stays three entries; our string-coerced Vec<String> folds it to [\"\",\"1\"] (non-string element -> \"\")",
+        ),
+        c(
+            "emitted.new.map",
+            "string-upsert",
+            r#"[[["k","v1"],["k","v2"]]]"#,
+        ),
+        cd(
+            "emitted.new.map",
+            "numeric-and-string-key-collapse",
+            r#"[[[1,"a"],["1","b"]]]"#,
+            "ES 24.1: keys keep identity — 1 and \"1\" are two distinct entries (size 2); Vec<(String,String)> stringifies the key and upserts both into one (last wins)",
+        ),
     ]
 }
 

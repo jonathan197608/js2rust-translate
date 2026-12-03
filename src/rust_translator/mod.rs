@@ -1017,11 +1017,7 @@ pub fn helper_writeback_scan(
             out.push(i);
         }
     }
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+    if out.is_empty() { None } else { Some(out) }
 }
 
 /// Free-identifier scanner: collects bound names (params/locals), identifier
@@ -1904,7 +1900,7 @@ fn nested_capture_writeback_names<'a>(
     body: Option<&oxc::ast::ast::FunctionBody<'a>>,
 ) -> std::collections::HashSet<String> {
     use oxc::ast::ast::{CallExpression, Expression, Statement};
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct Scan<'a, 'b> {
         ctx: &'b RouteCtx<'a>,
@@ -1951,7 +1947,7 @@ fn helper_param_shapes(
         AssignmentExpression, AssignmentOperator, CallExpression, Expression,
         SimpleAssignmentTarget, Statement, UnaryOperator,
     };
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct ParamShapeScan {
         assigned: std::collections::HashSet<String>,

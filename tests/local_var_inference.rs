@@ -12,7 +12,9 @@
 //! binders (element-type push-down, callback params, for-of bindings,
 //! destructuring) are unnecessary work on the JS side.
 
-#![allow(dead_code)]
+// The shapes below mirror JS expressions verbatim (e.g. `!false` from the
+// corpus); simplifying them would defeat the point of the fixture.
+#![allow(dead_code, clippy::nonminimal_bool)]
 
 struct Order {
     order_code: String,

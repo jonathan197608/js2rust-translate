@@ -62,8 +62,8 @@ use oxc::ast::ast::{
     FunctionBody, IdentifierReference, SimpleAssignmentTarget, Statement, UpdateExpression,
     VariableDeclaration,
 };
-use oxc::ast_visit::walk;
 use oxc::ast_visit::Visit;
+use oxc::ast_visit::walk;
 use oxc::span::Span;
 use std::collections::HashMap;
 
@@ -973,9 +973,9 @@ impl<'a> DaWalk<'a> {
                 let frame = self.loop_stack.pop().expect("loop frame");
                 self.loop_back_edge_mut(&frame, bf);
                 self.written = cond_state; // the loop may exit via the failed test
-                                           // body statements may never run (the test can fail first), so
-                                           // a `return` inside the body does NOT make the rest of the
-                                           // function dead — always complete normally
+                // body statements may never run (the test can fail first), so
+                // a `return` inside the body does NOT make the rest of the
+                // function dead — always complete normally
                 Flow::Fall
             }
             Statement::DoWhileStatement(d) => {

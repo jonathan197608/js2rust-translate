@@ -169,7 +169,7 @@ fn producer_kind(ctx: &Ctx<'_>, src: &str) -> Option<(String, Option<String>)> {
             return Some((
                 "corpus_fn_ambiguous".to_string(),
                 Some(format!("{callee}（{n} 个同名）")),
-            ))
+            ));
         }
         None => {}
     }
@@ -299,7 +299,7 @@ fn cause_of(
     // `:` or `literal:object` would read as a call to a function `object`.
     match src {
         "literal:object" | "literal:array" | "literal:scalar" => {
-            return ("constructed".to_string(), None, depth)
+            return ("constructed".to_string(), None, depth);
         }
         "expr" | "ident" | "cond" | "logical" => return ("expr".to_string(), None, depth),
         // A loop binding takes its value from the iterated container, so the

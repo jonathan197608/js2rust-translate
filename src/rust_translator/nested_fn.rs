@@ -20,13 +20,13 @@ use std::collections::{BTreeSet, HashSet};
 
 use oxc::ast::ast::RegExpFlags;
 use oxc::ast::ast::*;
-use oxc::ast_visit::{walk, Visit};
+use oxc::ast_visit::{Visit, walk};
 use oxc::syntax::scope::ScopeFlags;
 
 use super::env::{FreeKind, NestedBinding, RouteCtx, Scope, ThunkKind, VarKind};
 use super::error::TranslateError;
 use super::jsvalue::JsType;
-use super::{infer_param_kind, ParamKind};
+use super::{ParamKind, infer_param_kind};
 
 /// The parts of a function definition the hoist pipeline needs, abstracted
 /// over the two JS spellings of a local function:
@@ -1777,7 +1777,7 @@ fn emit_one<'a>(
         // Json shadows above (the only bindings a load can land in).
         {
             use oxc::ast::ast::{CallExpression, Expression, Statement};
-            use oxc::ast_visit::{walk, Visit};
+            use oxc::ast_visit::{Visit, walk};
             struct WbScan<'a> {
                 frame: &'a std::collections::HashMap<String, crate::rust_translator::stmt::WbEntry>,
                 shadows: &'a std::collections::HashSet<String>,

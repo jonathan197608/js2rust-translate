@@ -121,7 +121,7 @@ fn parse_args(input: TokenStream) -> Result<String, String> {
                     _ => {
                         return Err(format!(
                             "bridge!: expected `: \"<path>\"` after `config` — {USAGE}"
-                        ))
+                        ));
                     }
                 }
             }
@@ -389,21 +389,21 @@ fn parse_func_args(kind_hint: &str, attr: TokenStream) -> Result<FuncArgs, Strin
                             _ => {
                                 return Err(format!(
                                     "#[{kind_hint}]: unknown or duplicate key `{key}` — {USAGE}"
-                                ))
+                                ));
                             }
                         }
                     }
                     _ => {
                         return Err(format!(
                             "#[{kind_hint}]: expected `= \"<value>\"` after `{key}` — {USAGE}"
-                        ))
+                        ));
                     }
                 }
             }
             other => {
                 return Err(format!(
                     "#[{kind_hint}]: unexpected token `{other}` — {USAGE}"
-                ))
+                ));
             }
         }
     }

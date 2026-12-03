@@ -1,10 +1,11 @@
 [package]
 name = "js2rust-jsrt"
 version = "0.1.0"
-edition = "2021"
-# MSRV is set by the consumer with the oldest gate: js2rust-predicate locks
-# 1.85 (edition 2024 minimum). Nothing here needs anything newer.
-rust-version = "1.85"
+edition = "2024"
+# MSRV 1.96 matches the whole toolchain (workspace-wide unification; the
+# translator's `oxc 0.149` floor sets it). Nothing here needs anything near
+# that — the `date` module is plain integer math.
+rust-version = "1.96"
 description = "JavaScript builtins (Date, RegExp, small pure helpers) as plain Rust functions - no I/O, no globals, no panics; the time zone is a parameter. Shared runtime layer of the js2rust toolchain."
 license = "MIT"
 keywords = ["javascript", "rust", "runtime", "builtin", "date"]

@@ -23,7 +23,7 @@ use super::consteval::Val;
 use super::project::Projections;
 use super::schema;
 use super::shape;
-use super::typing::{self, number_literal_to_ty, Slot, SlotRole, Ty};
+use super::typing::{self, Slot, SlotRole, Ty, number_literal_to_ty};
 
 // Submodules: model types, JSDoc reading, AST helpers, the builder's
 // inherent impls, the body walker, the corpus scan and the entry point.
@@ -59,7 +59,7 @@ mod visit;
 #[path = "infer_inner/scan.rs"]
 mod scan;
 use self::scan::*;
-pub(super) use self::scan::{collect_top_level, FnNode};
+pub(super) use self::scan::{FnNode, collect_top_level};
 // Binding-name collection is also called from `shape.rs`.
 pub(crate) use self::scan::collect_binding_names;
 

@@ -189,7 +189,7 @@ fn bnd_date_weekday_real_calendar() {
 #[test]
 fn bnd_date_setters_keep_unnamed_parts() {
     let t = date::from_ymd(2026, 7, 15, 10, 20, 30, 0) + 405; // +405ms
-                                                              // setMonth keeps day + time-of-day.
+    // setMonth keeps day + time-of-day.
     let m = date::set_month(t, 11, 25, 0);
     let p = date::parts(m, 0);
     assert_eq!((p.year, p.month, p.day), (2026, 11, 25));

@@ -13,7 +13,7 @@
 //! hands every emission site the unique spelling.
 use super::super::*;
 use oxc::ast::ast::Statement;
-use oxc::ast_visit::{walk, Visit};
+use oxc::ast_visit::{Visit, walk};
 
 /// Walk one function's params + body and return `(js_name, unique_rust_spelling)`
 /// pairs.

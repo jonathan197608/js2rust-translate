@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 
 use oxc::allocator::Allocator;
 use oxc::ast::ast::*;
-use oxc::ast_visit::{walk, Visit};
+use oxc::ast_visit::{Visit, walk};
 use oxc::parser::Parser;
 use oxc::span::SourceType;
 
@@ -817,9 +817,10 @@ async function main() {
             2,
             "`out.push(x)` and the optional-chain `out?.push?.(0)` share the callee `out.push`"
         );
-        assert!(rep
-            .interweave
-            .contains_key(interweave_keys::OPTIONAL_CHAIN_CALL));
+        assert!(
+            rep.interweave
+                .contains_key(interweave_keys::OPTIONAL_CHAIN_CALL)
+        );
         // One spread site (array literal), none in call args of this probe.
         assert_eq!(
             rep.interweave

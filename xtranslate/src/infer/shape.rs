@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use oxc::ast::ast::*;
 use oxc::ast_visit::Visit;
 
-use super::typing::{number_literal_to_ty, Ty};
+use super::typing::{Ty, number_literal_to_ty};
 
 /// One segment of a member chain.
 #[derive(Clone, Debug)]

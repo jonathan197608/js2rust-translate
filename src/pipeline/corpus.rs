@@ -5,15 +5,15 @@ use std::fs;
 use std::path::Path;
 use walkdir::WalkDir;
 
+use crate::SchemaParser;
 use crate::config::FileKind;
 use crate::config::TranslateConfig;
 use crate::gate::GateChecker;
 use crate::host_table::install_from_config;
 use crate::js_parser::JsFileInfo;
-use crate::projection::{sanitize_struct_name, SelectionParser};
+use crate::projection::{SelectionParser, sanitize_struct_name};
 use crate::rust_translator::TranslateOutcome;
 use crate::schema_parser::Schema;
-use crate::SchemaParser;
 
 use super::*;
 
@@ -192,8 +192,11 @@ pub(in crate::pipeline) fn gate_scan_corpus(
     }
 
     println!(
-    "Gate (diagnostic): {} pass / {} fail; {} files with a valid projection (of {} corpus files)",
-    gate_pass_count, gate_fail_count, projection_files.len(), all_files.len()
+        "Gate (diagnostic): {} pass / {} fail; {} files with a valid projection (of {} corpus files)",
+        gate_pass_count,
+        gate_fail_count,
+        projection_files.len(),
+        all_files.len()
     );
     (
         all_files,
@@ -484,11 +487,11 @@ pub(in crate::pipeline) fn translate_helper_passes(
             }
         }
         println!(
-    "P5a helpers: {} / {} Rust-translated (the rest gate out their callers); {} capture entries",
-    helper_ok_count,
-    helper_try,
-    helper_captures.len()
-    );
+            "P5a helpers: {} / {} Rust-translated (the rest gate out their callers); {} capture entries",
+            helper_ok_count,
+            helper_try,
+            helper_captures.len()
+        );
         for s in &helper_fail_samples {
             println!("{}", s);
         }

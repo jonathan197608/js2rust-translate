@@ -355,7 +355,7 @@ pub(crate) fn scan_date_set_roots(stmts: &[Statement<'_>]) -> std::collections::
 pub(in crate::rust_translator::stmt) fn scan_alias_json_copy_hints(
     stmts: &[Statement<'_>],
 ) -> Vec<String> {
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct AliasCopyScan {
         /// (decl_start, decl_end, alias name, root name, path key)
@@ -468,7 +468,7 @@ pub(in crate::rust_translator::stmt) fn scan_alias_json_copy_hints(
 pub(in crate::rust_translator::stmt) fn scan_future_list_hints(
     stmts: &[Statement<'_>],
 ) -> Vec<String> {
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct PromiseAllScan {
         names: Vec<String>,
@@ -549,7 +549,7 @@ pub(crate) fn scan_proj_sort_roots<'a>(
 ) -> Vec<String> {
     use crate::rust_translator::expr::member_chain_root_links;
     use oxc::ast::ast::Expression;
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct ProjSortRoots<'a, 'b> {
         ctx: &'b RouteCtx<'a>,
@@ -718,7 +718,7 @@ pub(crate) fn scan_json_vec_hints(stmts: &[Statement<'_>]) -> std::collections::
     // concat assignment may sit inside loops/ifs (routes/11 L98).
     {
         use oxc::ast::ast::{AssignmentTarget, Expression as E};
-        use oxc::ast_visit::{walk, Visit};
+        use oxc::ast_visit::{Visit, walk};
         struct ConcatScan<'h> {
             empty: &'h HashSet<String>,
             hints: &'h mut HashSet<String>,
@@ -769,7 +769,7 @@ pub(crate) fn scan_json_vec_hints(stmts: &[Statement<'_>]) -> std::collections::
     // elements stays Vec<String>.
     {
         use oxc::ast::ast::{AssignmentTarget, Expression as E};
-        use oxc::ast_visit::{walk, Visit};
+        use oxc::ast_visit::{Visit, walk};
 
         fn map_cb_returns_object(e: &E<'_>) -> bool {
             let Some(arrow) = (match e {
@@ -890,7 +890,7 @@ pub(crate) fn scan_null_arr_hints(stmts: &[Statement<'_>]) -> std::collections::
     }
 
     use oxc::ast::ast::{AssignmentTarget, Expression as E};
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct AssignScan<'a, 'b> {
         names: &'a HashSet<String>,
@@ -1009,7 +1009,7 @@ pub(crate) fn scan_json_var_hints(stmts: &[Statement<'_>]) -> std::collections::
     }
 
     use oxc::ast::ast::{AssignmentTarget, Expression as E};
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct AssignScan<'a, 'b> {
         names: &'a HashSet<String>,
@@ -1165,7 +1165,7 @@ pub(crate) fn scan_json_var_hints(stmts: &[Statement<'_>]) -> std::collections::
 /// and a literal key lowers to `Field`/`Index` needing no JSON provenance.
 pub(crate) fn scan_json_index_hints(stmts: &[Statement<'_>]) -> std::collections::HashSet<String> {
     use oxc::ast::ast::{Expression as E, MemberExpression};
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
     use std::collections::HashSet;
 
     /// `object[key]` with a dynamic key whose object (after paren / chain
@@ -1242,7 +1242,7 @@ pub(crate) fn scan_member_write_hints(
     stmts: &[Statement<'_>],
 ) -> std::collections::HashSet<String> {
     use oxc::ast::ast::{AssignmentTarget, Expression as E};
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
     use std::collections::HashSet;
 
     struct WriteScan {
@@ -1280,7 +1280,7 @@ pub(crate) fn scan_member_write_hints(
 /// hoisted body runs its own scan, mirroring `scan_json_arr_hints`).
 pub(crate) fn scan_json_slot_hints(stmts: &[Statement<'_>]) -> std::collections::HashSet<String> {
     use oxc::ast::ast::{AssignmentTarget, Expression as E};
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
     use std::collections::HashSet;
 
     struct SlotScan {
@@ -1393,7 +1393,7 @@ pub(crate) fn scan_json_slot_hints(stmts: &[Statement<'_>]) -> std::collections:
 /// stores a JSON element). Bound as `Vec<(String, serde_json::Value)>`.
 pub(crate) fn scan_json_map_hints(stmts: &[Statement<'_>]) -> std::collections::HashSet<String> {
     use oxc::ast::ast::Expression as E;
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
     use std::collections::HashSet;
 
     struct MapScan {
@@ -1448,7 +1448,7 @@ pub(crate) fn scan_json_map_hints(stmts: &[Statement<'_>]) -> std::collections::
 /// translated in a separate pass, where the enclosing ctx has no such
 /// binding to retype.
 pub(crate) fn scan_json_arr_hints(stmts: &[Statement<'_>]) -> std::collections::HashSet<String> {
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
     use std::collections::HashSet;
 
     struct ArrScan {

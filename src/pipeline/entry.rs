@@ -4,12 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
+use crate::SchemaParser;
 use crate::config::{TranslateConfig, TranslateReport};
 use crate::js_parser::JsFileInfo;
 use crate::projection::{Selection, SelectionParser};
-use crate::rust_translator::{translate_route_fn_with_entry, TranslateOutcome};
+use crate::rust_translator::{TranslateOutcome, translate_route_fn_with_entry};
 use crate::schema_parser::Schema;
-use crate::SchemaParser;
 
 use super::*;
 

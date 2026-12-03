@@ -139,7 +139,7 @@ pub(super) fn translate_template_method(
                         obj.code,
                         line_of(ctx.source, call.span.start)
                     ),
-                ))
+                ));
             }
         };
         // B7: the stringify fn is a jsrt builtin by default — the engine's
@@ -388,7 +388,7 @@ pub(super) fn translate_template_clear_if(
             return Err(TranslateError::unsupported(
                 format!("{err_prefix}_arg_form"),
                 "fragment is not an arrow function",
-            ))
+            ));
         }
     };
     if !arrow.params.items.is_empty() {

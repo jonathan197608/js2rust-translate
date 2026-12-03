@@ -33,7 +33,7 @@
 use oxc::ast::ast::{
     AssignmentTarget, CallExpression, Expression, SimpleAssignmentTarget, Statement,
 };
-use oxc::ast_visit::{walk, Visit};
+use oxc::ast_visit::{Visit, walk};
 use std::collections::HashSet;
 
 /// In-place methods that mutate their Rust receiver. `sort`/`reverse` are
@@ -89,7 +89,7 @@ pub(crate) fn scan_names_writeback(
     body: Option<&oxc::ast::ast::FunctionBody<'_>>,
 ) -> (HashSet<String>, HashSet<String>) {
     use oxc::ast::ast::{AssignmentTarget, UnaryOperator};
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     let param_names: HashSet<String> = names.iter().cloned().collect();
     if param_names.is_empty() {
@@ -674,7 +674,7 @@ pub(crate) fn scan_writeback_call_roots(
     nested_wbs: &std::collections::HashMap<String, WbEntry>,
     stmts: &[Statement<'_>],
 ) -> (Vec<(String, u32)>, Vec<(String, u32)>) {
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct Scan<'a, 'b, 'c> {
         ctx: &'a crate::rust_translator::env::RouteCtx<'b>,
@@ -892,7 +892,7 @@ fn collect_wb_dead_facts(
     std::collections::HashMap<String, std::collections::HashSet<String>>,
     std::collections::HashSet<u32>,
 ) {
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     #[derive(Default)]
     struct Facts {
@@ -966,7 +966,7 @@ pub(crate) fn scan_alias_write_pairs(
     stmts: &[Statement<'_>],
 ) -> (Vec<(String, String)>, Vec<(String, u32)>) {
     use oxc::ast::ast::{AssignmentTarget, UnaryOperator};
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
 
     struct Scan {
         /// candidate `alias -> source` declarations, declaration order.

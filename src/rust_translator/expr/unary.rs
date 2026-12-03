@@ -93,7 +93,7 @@ pub(super) fn translate_unary(
                                 operand.code
                             ),
                             JsType::Str,
-                        ))
+                        ));
                     }
                 },
                 _ => None,
@@ -175,7 +175,7 @@ pub(super) fn translate_unary(
                     return Err(TranslateError::unsupported(
                         "delete_index_target",
                         snippet(ctx, &un.argument),
-                    ))
+                    ));
                 }
             };
             // A `JsonValue` / `Extra` / `CardJson` local is a bare

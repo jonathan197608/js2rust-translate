@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::config::CorpusConfig;
 use crate::js_parser::JsFileInfo;
-use crate::projection::{sanitize_struct_name, SelectionParser};
+use crate::projection::{SelectionParser, sanitize_struct_name};
 use crate::schema_parser::Schema;
 
 use super::*;

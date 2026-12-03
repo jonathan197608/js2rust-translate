@@ -195,7 +195,7 @@ fn read_zip_entries(zip: &[u8]) -> Result<Vec<ZipEntry>, String> {
             m => {
                 return Err(format!(
                     "`{name}`: compression method {m} not supported (need 0/stored or 8/deflate)"
-                ))
+                ));
             }
         };
         if data.len() != usize_ {
@@ -371,9 +371,11 @@ mod tests {
             "export function main(){}"
         );
         // second call is a no-op: the corpus now holds .js files
-        assert!(ensure_corpus_dir(&root.join("data"))
-            .expect("second")
-            .is_none());
+        assert!(
+            ensure_corpus_dir(&root.join("data"))
+                .expect("second")
+                .is_none()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -414,9 +416,11 @@ mod tests {
         std::fs::write(root.join("data/js/keep.js"), b"// keep\n").expect("js");
         std::fs::write(root.join("data.zip"), b"not a zip").expect("zip");
         // the .js file short-circuits: the bogus archive is never parsed
-        assert!(ensure_corpus_dir(&root.join("data"))
-            .expect("no-op")
-            .is_none());
+        assert!(
+            ensure_corpus_dir(&root.join("data"))
+                .expect("no-op")
+                .is_none()
+        );
         assert_eq!(
             std::fs::read_to_string(root.join("data/js/keep.js")).expect("kept"),
             "// keep\n"
@@ -428,9 +432,11 @@ mod tests {
     fn missing_zip_is_a_silent_noop() {
         let root = temp_root("nozip");
         std::fs::create_dir_all(root.join("data")).expect("mk");
-        assert!(ensure_corpus_dir(&root.join("data"))
-            .expect("no-op")
-            .is_none());
+        assert!(
+            ensure_corpus_dir(&root.join("data"))
+                .expect("no-op")
+                .is_none()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

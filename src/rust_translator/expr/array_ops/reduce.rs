@@ -23,7 +23,7 @@ pub(in crate::rust_translator::expr) fn reduce_arg_pair<'a>(
                     "reducer is not a sync arrow: {}",
                     expr_variant_name(red_arg)
                 ),
-            ))
+            ));
         }
     };
     let names: Vec<String> = arrow
@@ -101,7 +101,7 @@ pub(in crate::rust_translator::expr) fn translate_array_reduce_fold_with(
             return Err(TranslateError::unsupported(
                 "reduce_init_type",
                 format!("init: {}", other.name()),
-            ))
+            ));
         }
     };
 
@@ -152,7 +152,7 @@ pub(in crate::rust_translator::expr) fn translate_array_reduce_fold_with(
             return Err(TranslateError::unsupported(
                 "reduce_recv_type",
                 format!("receiver: {}", other.name()),
-            ))
+            ));
         }
     };
     let (body, _) = translate_arrow_block(arrow, "reduce", ctx, &mut s)?;
@@ -167,7 +167,7 @@ pub(in crate::rust_translator::expr) fn translate_array_reduce_fold_with(
             return Err(TranslateError::unsupported(
                 "reduce_body_type",
                 format!("reducer result: {}", other.name()),
-            ))
+            ));
         }
     };
     let acc_p = ctx.rust_name(&acc);
@@ -279,7 +279,7 @@ pub(in crate::rust_translator::expr) fn translate_array_reduce_json_null(
             return Err(TranslateError::unsupported(
                 "reduce_recv_type",
                 format!("receiver: {}", other.name()),
-            ))
+            ));
         }
     };
     let mut s = scope.clone();
@@ -364,7 +364,7 @@ pub(in crate::rust_translator::expr) fn translate_array_reduce_json(
             return Err(TranslateError::unsupported(
                 "reduce_init_type",
                 format!("init: {}", other.name()),
-            ))
+            ));
         }
     };
     let iter_code = match &recv.ty {
@@ -373,7 +373,7 @@ pub(in crate::rust_translator::expr) fn translate_array_reduce_json(
             return Err(TranslateError::unsupported(
                 "reduce_recv_type",
                 format!("receiver: {}", other.name()),
-            ))
+            ));
         }
     };
     let mut s = scope.clone();
@@ -387,7 +387,7 @@ pub(in crate::rust_translator::expr) fn translate_array_reduce_json(
             return Err(TranslateError::unsupported(
                 "reduce_body_type",
                 format!("reducer result: {}", other.name()),
-            ))
+            ));
         }
     }
     let acc_bind = if crate::rust_translator::body_uses_word(&body.code, &rust_ident(&acc)) {
