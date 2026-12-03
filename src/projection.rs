@@ -745,7 +745,11 @@ fn sub_struct_name(base_type: &str, children: &[ProjectionNode]) -> String {
 /// - Non-ASCII stem (e.g. `routes/56审核通过.js`) → prefix + hash
 /// - Empty stem → `<prefix>Unnamed`
 pub fn sanitize_struct_name(file_path: &str) -> String {
-    let stem = std::path::Path::new(file_path)
+    // Accept both separators: the kind table already does, and a caller may
+    // hand over a Windows-style path on any host. Normalising first keeps the
+    // prefix and the stem derived from the same view of the path.
+    let normalized = file_path.replace('\\', "/");
+    let stem = std::path::Path::new(&normalized)
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
