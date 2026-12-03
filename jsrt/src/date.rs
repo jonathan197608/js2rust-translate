@@ -4,6 +4,16 @@
 //! `new Date(y, m, d)`, `d.toISOString()` … to these functions instead of to
 //! per-product `Host` methods, so the semantics live in exactly one place.
 //!
+//! # Two parse policies, one calendar core
+//!
+//! [`parse`] and [`parse_strict`] share the calendar arithmetic (`from_ymd`,
+//! `days_from_civil`) but pin different contracts, each backed by its
+//! consumer's gate: the lenient wall-clock `parse` is what translated corpus
+//! code runs; the strict `parse_strict` is the quickjs/V8-verified grammar
+//! predicate evaluators need. Do not "unify" the policies — the corpus model
+//! ignores zone suffixes on purpose (honouring them would shift half the
+//! corpus by eight hours).
+//!
 //! # Time zone is a parameter
 //!
 //! `tz_offset_sec` is seconds east of UTC (`28800` = `+08:00`). Every getter
@@ -82,6 +92,190 @@ pub fn parse(s: &str) -> i64 {
         (0, 0, 0)
     };
     from_ymd(year, month - 1, day, hour, minute, second, 0)
+}
+
+/// Strict `Date.parse` — the quickjs/V8-verified grammar.
+///
+/// Parses `YYYY-M-D[ T]HH:MM[:SS[.mmm]][Z|±HH[:MM]]`: month/day accept 1–2
+/// digits in the **date-only** legacy form (zero-padded date-only is UTC per
+/// the ECMAScript date-only form; the non-padded legacy form is read at
+/// `wall_tz_sec`, matching quickjs/Node), a string with a time part requires
+/// the zero-padded ISO date, and `24:00:00[.000]` rolls to the next midnight.
+/// A trailing `Z`/`±HH:MM` suffix is **honoured** (unlike [`parse`]).
+/// Invalid calendar days (`2024-02-30`), bad ranges and trailing garbage
+/// yield `None`; the caller maps that to its own failure value (`NaN`, `0`
+/// …).
+///
+/// The epoch is assembled by the shared column [`from_ymd`], so both parse
+/// policies cannot drift apart on the calendar arithmetic.
+///
+/// ES: 21.4.3.2 Date.parse ( string ) [+ 21.4.1.2 Date Time String Format]
+pub fn parse_strict(src: &str, wall_tz_sec: i64) -> Option<i64> {
+    let s = src.trim();
+    let b = s.as_bytes();
+    let year = digits(b, 0, 4)? as i64;
+    if b.get(4) != Some(&b'-') {
+        return None;
+    }
+    // 月/日各 1–2 位（date-only legacy 对齐）；带时间的非零填充
+    // （`2024-1-1T00:00:00`）quickjs/Node 一律拒绝，见下方校验。
+    let (month, p1) = digits_len(b, 5, 2)?;
+    let month = month as i64;
+    if b.get(p1) != Some(&b'-') {
+        return None;
+    }
+    let (day, mut i) = digits_len(b, p1 + 1, 2)?;
+    let day = day as i64;
+    let padded_date = p1 == 7 && i == 10;
+
+    let mut hour = 0i64;
+    let mut min = 0i64;
+    let mut sec = 0i64;
+    let mut milli = 0i64;
+    let mut zone: Option<i64> = None;
+    let mut has_time = false;
+
+    if i < b.len() {
+        has_time = true;
+        match b[i] {
+            b'T' | b't' | b' ' => i += 1,
+            _ => return None,
+        }
+        // 带 ISO 时间时日期部分必须严格零填充（`2024-1-1T00:00:00` quickjs 为 NaN）
+        if !padded_date {
+            return None;
+        }
+        // 时间部分保持严格 2 位（`00`），与 quickjs 带 ISO 时间的行为一致
+        hour = digits(b, i, 2)? as i64;
+        i += 2;
+        if i >= b.len() || b[i] != b':' {
+            return None;
+        }
+        i += 1;
+        min = digits(b, i, 2)? as i64;
+        i += 2;
+        if i < b.len() && b[i] == b':' {
+            i += 1;
+            sec = digits(b, i, 2)? as i64;
+            i += 2;
+            if i < b.len() && b[i] == b'.' {
+                i += 1;
+                let start = i;
+                while i < b.len() && b[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let n = i - start;
+                // JS 接受任意位数的小数秒，只保留毫秒（其余截断）
+                if n == 0 {
+                    return None;
+                }
+                let mut frac = 0i64;
+                for k in 0..3 {
+                    frac = frac * 10 + i64::from(if k < n { b[start + k] - b'0' } else { 0 });
+                }
+                milli = frac;
+            }
+        }
+        if i < b.len() {
+            match b[i] {
+                b'Z' | b'z' => {
+                    zone = Some(0);
+                    i += 1;
+                }
+                b'+' | b'-' => {
+                    let neg = b[i] == b'-';
+                    i += 1;
+                    let zh = digits(b, i, 2)? as i64;
+                    i += 2;
+                    if i < b.len() && b[i] == b':' {
+                        i += 1;
+                    }
+                    let zm = digits(b, i, 2)? as i64;
+                    i += 2;
+                    if zh > 23 || zm > 59 {
+                        return None;
+                    }
+                    let off = zh * 3_600 + zm * 60;
+                    zone = Some(if neg { -off } else { off });
+                }
+                _ => return None,
+            }
+        }
+    }
+    if i != b.len() {
+        return None;
+    }
+
+    if !(1..=12).contains(&month) {
+        return None;
+    }
+    if day < 1 || day > days_in_month(year, month) {
+        return None;
+    }
+    // `24:00:00[.000]` 是唯一的合法 24 点形态：exact 次日零点（Node/quickjs 实测
+    // `24:00:00.000` 也滚动）；`24:01`、`24:00:01` 等仍拒绝
+    let midnight_rollover = hour == 24 && min == 0 && sec == 0 && milli == 0;
+    if !midnight_rollover && (hour > 23 || min > 59 || sec > 59) {
+        return None;
+    }
+
+    // 无时区后缀的时区判定（对齐 quickjs 的三种路径）：
+    // - 零填充 date-only 按 UTC（ECMAScript Date-only 形式）；
+    // - 非零填充 date-only（`2024-1-1`）与带时间的形式按 `wall_tz_sec`。
+    let tz = zone.unwrap_or(if has_time || !padded_date {
+        wall_tz_sec
+    } else {
+        0
+    });
+    if midnight_rollover {
+        Some(from_ymd(year, month - 1, day + 1, 0, 0, 0, tz))
+    } else {
+        Some(from_ymd(year, month - 1, day, hour, min, sec, tz) + milli)
+    }
+}
+
+/// 从 `b[at..]` 读 1–`max` 位十进制数，返回值与消费后的位置；无数字返回 `None`。
+fn digits_len(b: &[u8], at: usize, max: usize) -> Option<(u32, usize)> {
+    let mut i = at;
+    let mut v = 0u32;
+    let mut n = 0usize;
+    while i < b.len() && n < max && b[i].is_ascii_digit() {
+        v = v * 10 + u32::from(b[i] - b'0');
+        i += 1;
+        n += 1;
+    }
+    if n == 0 {
+        return None;
+    }
+    Some((v, i))
+}
+
+/// 从 `b[at..at+n]` 读 `n` 位十进制数；越界或含非数字返回 `None`。
+fn digits(b: &[u8], at: usize, n: usize) -> Option<u32> {
+    let end = at.checked_add(n)?;
+    let slice = b.get(at..end)?;
+    let mut v = 0u32;
+    for &c in slice {
+        if !c.is_ascii_digit() {
+            return None;
+        }
+        v = v * 10 + u32::from(c - b'0');
+    }
+    Some(v)
+}
+
+/// 该年该月的天数（`month` 必须已校验在 1..=12）。
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if is_leap(year) => 29,
+        _ => 28,
+    }
+}
+
+fn is_leap(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
 /// Split an instant into calendar components at `tz_offset_sec`.
@@ -505,5 +699,154 @@ mod tests {
         let yrs = component_set(ms, "setFullYear", 2020);
         assert_eq!(format(yrs, "yyyy-MM-dd", 0), "2020-06-15");
         assert!(std::panic::catch_unwind(|| component_set(ms, "nope", 1)).is_err());
+    }
+
+    // --- strict parse (the quickjs/V8-verified grammar) -------------------
+    // Pins carried over from the predicate evaluator's date contract; the
+    // wall zone there is +08:00 (28_800).
+
+    const WALL_TZ: i64 = 28_800;
+    /// `2024-01-01T08:00:00+08:00` is 1704067200000.
+    const ANCHOR: i64 = 1_704_067_200_000;
+
+    #[test]
+    fn strict_parses_iso_forms() {
+        assert_eq!(
+            parse_strict("2024-01-01T08:00:00+08:00", WALL_TZ),
+            Some(ANCHOR)
+        );
+        assert_eq!(parse_strict("2024-01-01T00:00:00Z", WALL_TZ), Some(ANCHOR));
+        assert_eq!(parse_strict("2024-01-01 08:00:00", WALL_TZ), Some(ANCHOR));
+        assert_eq!(parse_strict("2024-01-01T08:00", WALL_TZ), Some(ANCHOR));
+        assert_eq!(
+            parse_strict("  2024-01-01T08:00:00  ", WALL_TZ),
+            Some(ANCHOR)
+        );
+        // 純日期按 UTC（ECMAScript Date-only），带时间才按墙钟时区
+        assert_eq!(parse_strict("2024-01-01", WALL_TZ), Some(ANCHOR));
+        assert_eq!(
+            parse_strict("2024-01-01T00:00:00", WALL_TZ),
+            Some(ANCHOR - 8 * 3_600_000)
+        );
+        assert_eq!(
+            parse_strict("2023-12-31T16:00:00Z", WALL_TZ),
+            parse_strict("2024-01-01T00:00:00", WALL_TZ)
+        );
+        assert_eq!(
+            parse_strict("2024-01-01T08:00:00.123+08:00", WALL_TZ)
+                .zip(parse_strict("2024-01-01T08:00:00+08:00", WALL_TZ))
+                .map(|(a, b)| a - b),
+            Some(123)
+        );
+    }
+
+    #[test]
+    fn strict_rejects_invalid_and_non_iso() {
+        for src in [
+            "",
+            "   ",
+            "abc",
+            "2024-02-30",
+            "2023-02-29",
+            "2024-13-01",
+            "2024-00-01",
+            "2024-01-00",
+            // 24 点只允许分秒全零（滚动次日），25 点与 24:01 拒绝
+            "2024-01-01T25:00:00",
+            "2024-01-01T24:01:00",
+            "2024-01-01T08:60:00",
+            "2024-01-01T08:00:60",
+            "2024-01-01T08",
+            // 带时间的非零填充拒绝（quickjs 一致）；date-only 的 1–2 位接受
+            "2024-1-1T00:00:00",
+            "01/02/2024",
+            "2024/01/01",
+            "Jan 1 2024",
+            "2001",
+            "1",
+            "2024-01",
+            "2024-01-01T08:00:00+8:00",
+            "2024-01-01T08:00:00Zx",
+            "1704067200000",
+        ] {
+            assert_eq!(parse_strict(src, WALL_TZ), None, "{src}");
+        }
+    }
+
+    #[test]
+    fn strict_date_only_accepts_one_or_two_digit_month_day() {
+        // 非零填充 date-only 走 legacy 路径，按墙钟时区解释（零填充按 UTC）：
+        // 2024-01-01 UTC 午夜是 1704067200000，减 8 小时即 1704038400000。带时间则严格 2 位。
+        assert_eq!(parse_strict("2024-1-01", WALL_TZ), Some(1_704_038_400_000));
+        assert_eq!(parse_strict("2024-01-1", WALL_TZ), Some(1_704_038_400_000));
+        assert_eq!(parse_strict("2024-1-1", WALL_TZ), Some(1_704_038_400_000));
+        assert_eq!(
+            parse_strict("2024-2-9", WALL_TZ),
+            parse_strict("2024-02-09", WALL_TZ).map(|ms| ms - 28_800_000)
+        );
+        // 非法值仍拒绝
+        assert_eq!(parse_strict("2024-13-1", WALL_TZ), None);
+        assert_eq!(parse_strict("2024-1-32", WALL_TZ), None);
+        assert_eq!(parse_strict("2024--1-1", WALL_TZ), None);
+        assert_eq!(parse_strict("2024-123-1", WALL_TZ), None);
+    }
+
+    #[test]
+    fn strict_midnight_2400_rolls_to_next_day() {
+        assert_eq!(
+            parse_strict("2024-01-01T24:00:00", WALL_TZ),
+            parse_strict("2024-01-02T00:00:00", WALL_TZ)
+        );
+        assert_eq!(
+            parse_strict("2024-01-01T24:00:00Z", WALL_TZ),
+            parse_strict("2024-01-02T00:00:00Z", WALL_TZ)
+        );
+        assert_eq!(
+            parse_strict("2023-12-31T24:00:00", WALL_TZ),
+            parse_strict("2024-01-01T00:00:00", WALL_TZ)
+        );
+        // 带毫秒的 24:00:00.000 同样滚动（Node/quickjs 实测一致）
+        assert_eq!(
+            parse_strict("2024-01-01T24:00:00.000", WALL_TZ),
+            parse_strict("2024-01-02T00:00:00", WALL_TZ)
+        );
+    }
+
+    #[test]
+    fn strict_leap_day_and_month_ends() {
+        assert!(parse_strict("2024-02-29", WALL_TZ).is_some());
+        assert!(parse_strict("2000-02-29", WALL_TZ).is_some());
+        assert!(parse_strict("1900-02-29", WALL_TZ).is_none());
+        assert!(parse_strict("2024-04-30", WALL_TZ).is_some());
+        assert!(parse_strict("2024-04-31", WALL_TZ).is_none());
+        assert!(parse_strict("2024-12-31", WALL_TZ).is_some());
+    }
+
+    #[test]
+    fn strict_offset_sign_is_applied() {
+        // 同一墙钟，-05:00 的绝对时刻比 +08:00 晚 13 小时
+        let east = parse_strict("2024-01-01T08:00:00+08:00", WALL_TZ);
+        let west = parse_strict("2024-01-01T08:00:00-05:00", WALL_TZ);
+        assert_eq!(west.zip(east).map(|(w, e)| w - e), Some(13 * 3_600_000));
+    }
+
+    #[test]
+    fn strict_wall_zone_is_a_parameter_not_a_global() {
+        // The same zone-less string shifts exactly by the parameter: a
+        // wall-clock midnight at +08:00 is 1704038400000 (= 2023-12-31T16:00Z).
+        assert_eq!(
+            parse_strict("2024-01-01T00:00:00", WALL_TZ),
+            Some(1_704_038_400_000)
+        );
+        assert_eq!(
+            parse_strict("2023-12-31T16:00:00Z", WALL_TZ),
+            Some(1_704_038_400_000)
+        );
+        // With wall_tz = 0 the zone-less form is plain UTC.
+        assert_eq!(parse_strict("2024-01-01T00:00:00", 0), Some(ANCHOR));
+        assert_eq!(
+            parse_strict("2024-01-01T00:00:00Z", 0),
+            parse_strict("2024-01-01T00:00:00", 0)
+        );
     }
 }

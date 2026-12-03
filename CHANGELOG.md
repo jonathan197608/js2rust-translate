@@ -1,5 +1,33 @@
 # Changelog
 
+## js2rust-jsrt 0.1.0 / js2rust-bridge 0.1.1 (2026-12-04)
+
+### jsrt is its own crate
+
+- **New crate `js2rust-jsrt`**: the JavaScript builtins (`Date`, `RegExp`,
+  the small pure helpers) moved out of `js2rust-bridge` into a standalone
+  crate, so downstream evaluators (e.g. `js2rust-predicate`) call one shared
+  implementation instead of re-implementing the builtins.
+  - `date` is unconditional pure integer math — **zero dependencies** with
+    `default-features = false`; MSRV 1.85 tracks the oldest consumer gate.
+  - `misc` and `regex` stay cargo features (serde_json / regex), on by
+    default.
+  - **Two `Date.parse` policies, one calendar core**: the lenient
+    wall-clock `parse` (invalid → `0`, zone suffix ignored — the corpus
+    contract) and the new `parse_strict(src, wall_tz_sec)` (invalid →
+    `None`, suffix honoured, quickjs/V8-verified grammar — the predicate
+    contract, previously duplicated in `js2rust-predicate`). Both epochs
+    assemble through the shared `from_ymd`, so the policies cannot drift.
+- `js2rust-bridge` 0.1.1 re-exports the crate as `jsrt`; generated
+  `js2rust_bridge::jsrt::<path>` paths are unchanged and the direct
+  `regex` dependency is gone (it rides the jsrt feature).
+- Verified: workspace fmt / clippy `-D warnings` / tests green (jsrt 32,
+  bridge 23 — the 25 moved module tests keep their assertions);
+  `xtranslate infer --stage b` still byte-identical (md5
+  `f29f59d6b662e013666809c7949555bf`); `xtranslate codegen` unchanged
+  (the single expected delta in the reference corpus stays the known
+  desensitised emission line).
+
 ## 0.5.0 (2026-12-03)
 
 ### Repository restructuring

@@ -27,7 +27,7 @@ crate via the companion macros in
 
 The libraries are published; the tool is not. Vendor the whole tree
 as a git subtree at `tools/js2rust-translate` in your corpus project and
-wire the path dependencies (`js2rust`, `js2rust-bridge`,
+wire the path dependencies (`js2rust`, `js2rust-jsrt`, `js2rust-bridge`,
 `js2rust-bridge-macro`).
 
 1. Describe your project in `js2rust.toml` (corpus dirs, GraphQL schema,
@@ -87,11 +87,18 @@ of truth), so the crate stays project-agnostic.
 
 - `js2rust` (root crate) — the translator library (emission pipeline
   + build support).
-- `js2rust-bridge` — the Rhai runtime bridge (`rt`, `host_bridge`,
-  `host_reg!`, `prelude::PRELUDE_CORE`) that generated handlers call into.
+- `js2rust-jsrt` — the JavaScript builtins (`Date`, `RegExp`, small pure
+  helpers) as plain Rust functions: no I/O, no globals, no panics, the
+  time zone a parameter. The `date` module is pure integer math with zero
+  dependencies (`default-features = false`).
+- `js2rust-bridge` — the runtime bridge: the JSON value boundary
+  (`host_bridge`), the JS string codecs (`prelude_native`) and a re-export
+  of `js2rust-jsrt` as `jsrt`, so generated handlers keep their
+  `js2rust_bridge::jsrt::*` paths.
 - `js2rust-bridge-macro` — `bridge!`, `#[func]`, `#[route]`.
 
-The layout is flat: the library is the root package, with `bridge/`,
-`bridge-macro/` and the `xtranslate/` tool (`cargo xtranslate`) beside it.
+The layout is flat: the library is the root package, with `jsrt/`,
+`bridge/`, `bridge-macro/` and the `xtranslate/` tool (`cargo xtranslate`)
+beside it.
 The corpus project is NOT in this repository — it lives on the consumer
 side and vendors this tree as a git subtree. MIT licensed.

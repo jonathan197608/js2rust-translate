@@ -458,9 +458,9 @@ dependencies = [
 
 [[package]]
 name = "js2rust-bridge"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
- "regex",
+ "js2rust-jsrt",
  "serde",
  "serde_json",
 ]
@@ -475,6 +475,14 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "toml",
+]
+
+[[package]]
+name = "js2rust-jsrt"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
 ]
 
 [[package]]

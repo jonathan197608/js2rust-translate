@@ -13,11 +13,14 @@ readme = "README.md"
 # runtime bridge and the proc-macro bridge sit beside it, and the tooling
 # entry point is the cargo-xtranslate member (NOT published - the corpus
 # project vendors the whole tree as a git subtree and runs it in place).
-# The three libraries keep their crates.io releases.
+# The library releases keep their crates.io versions: js2rust (root),
+# js2rust-jsrt, js2rust-bridge, js2rust-bridge-macro. The jsrt member is the
+# shared JS-builtins crate: MSRV 1.85 so the predicate evaluator can take it
+# with default-features = false (date only, zero deps).
 [workspace]
 resolver = "2"
-members = [".", "bridge", "bridge-macro", "xtranslate"]
-default-members = [".", "bridge", "bridge-macro"]
+members = [".", "jsrt", "bridge", "bridge-macro", "xtranslate"]
+default-members = [".", "jsrt", "bridge", "bridge-macro"]
 
 [lib]
 name = "js2rust"

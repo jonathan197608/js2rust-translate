@@ -1,0 +1,30 @@
+[package]
+name = "js2rust-jsrt"
+version = "0.1.0"
+edition = "2021"
+# MSRV is set by the consumer with the oldest gate: js2rust-predicate locks
+# 1.85 (edition 2024 minimum). Nothing here needs anything newer.
+rust-version = "1.85"
+description = "JavaScript builtins (Date, RegExp, small pure helpers) as plain Rust functions - no I/O, no globals, no panics; the time zone is a parameter. Shared runtime layer of the js2rust toolchain."
+license = "MIT"
+keywords = ["javascript", "rust", "runtime", "builtin", "date"]
+categories = ["development-tools", "date-and-time"]
+readme = "README.md"
+
+[lib]
+name = "js2rust_jsrt"
+path = "src/lib.rs"
+
+[features]
+default = ["misc", "regex"]
+# `date` is pure integer math and always available - consumers that only
+# need Date (e.g. predicate evaluators) take default-features = false and
+# pull in zero dependencies.
+misc = ["dep:serde_json"]
+regex = ["dep:regex", "dep:serde_json"]
+
+[dependencies]
+regex = { version = "1", optional = true }
+# preserve_order: Value::Object keeps insertion order, exactly like the
+# bridge's own copy - the runtime Value stays a drop-in replacement.
+serde_json = { version = "1.0", features = ["preserve_order"], optional = true }

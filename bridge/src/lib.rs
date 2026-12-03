@@ -25,10 +25,14 @@
 //! - [`prelude_native`] — the four JS global string codecs
 //!   (`encodeURIComponent` / `decodeURIComponent` / `escape` / `unescape`) as
 //!   plain Rust fns the generated code calls directly.
-//! - [`jsrt`] — JavaScript builtins (`Date`, `RegExp`) the translator lowers
-//!   to. Pure functions, no I/O, time zone passed in: corpus-free by design.
+//! - [`jsrt`] — the [`js2rust-jsrt`] crate, re-exported: the JavaScript
+//!   builtins (`Date`, `RegExp`) the translator lowers to. Pure functions,
+//!   no I/O, time zone passed in: project-free by design. Generated
+//!   `js2rust_bridge::jsrt::<path>` paths are unchanged by the re-export.
 //! - [`harness`] — big-stack thread scaffolding for tests and embedders.
 //! - [`host_registry`] — built-in jsrt host-fn rows.
+//!
+//! [`js2rust-jsrt`]: https://docs.rs/js2rust-jsrt
 //!
 //! # Retired
 //!
@@ -46,7 +50,10 @@ pub mod harness;
 pub mod host_bridge;
 pub mod host_registry;
 pub mod js_error;
-pub mod jsrt;
 pub mod prelude_native;
+
+/// The JavaScript builtins crate, re-exported so generated code's
+/// `js2rust_bridge::jsrt::<path>` links against exactly one implementation.
+pub use js2rust_jsrt as jsrt;
 
 pub use js_error::JsError;

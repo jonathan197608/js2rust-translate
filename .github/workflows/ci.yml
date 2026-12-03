@@ -30,8 +30,13 @@ jobs:
         run: |
           ! grep -rInE 'znpt|srdcloud|huangyp3gd|pgorm' \
             --include='*.rs' --include='*.md' --include='*.toml' \
-            src xtranslate bridge bridge-macro docs README.md Cargo.toml
+            src xtranslate jsrt bridge bridge-macro docs README.md Cargo.toml
       - name: no corpus data
         run: |
           # The public tree must never carry corpus data or its archive.
           ! git ls-files | grep -Ei 'data\.zip$|\.graphql$|^(js|routes|func)/.*\.js$'
+      - name: date feature floors
+        run: |
+          # The date module must stay dependency-free (the predicate evaluator
+          # consumes default-features = false) and must compile on its MSRV.
+          cargo check -p js2rust-jsrt --no-default-features
