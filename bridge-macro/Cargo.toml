@@ -15,7 +15,7 @@
 #                        macro expansion, no offline codegen step needed.
 [package]
 name = "js2rust-bridge-macro"
-version = "0.19.0"
+version = "0.19.1"
 edition = "2024"
 rust-version = "1.96"
 description = "Procedural macros bridging js2rust-translated JavaScript into Rust at compile time."
@@ -42,7 +42,7 @@ toml = "0.8"
 # compiles in the USER's crate, which must depend on `js2rust-bridge`
 # (the dedicated runtime crate). version+path: local dev uses the path,
 # cargo publish resolves the crates.io version.
-js2rust = { version = "0.5.0", path = "..", default-features = false }
+js2rust = { version = "0.5.1", path = "..", default-features = false }
 syn = { version = "2", features = ["full"] }
 quote = "1"
 proc-macro2 = "1"

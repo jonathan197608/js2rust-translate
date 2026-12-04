@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## js2rust 0.5.1 / js2rust-jsrt 0.1.1 / js2rust-bridge 0.1.2 / js2rust-bridge-macro 0.19.1 (2026-12-04)
 
 ### Toolchain
 

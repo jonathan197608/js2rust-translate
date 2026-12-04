@@ -1,6 +1,6 @@
 [package]
 name = "js2rust-jsrt"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 # MSRV 1.96 matches the whole toolchain (workspace-wide unification; the
 # translator's `oxc 0.149` floor sets it). Nothing here needs anything near

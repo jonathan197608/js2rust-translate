@@ -1,6 +1,6 @@
 [package]
 name = "js2rust"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.96"
 description = "Build-time JavaScript to Rust translator: parses a JS corpus, type-checks GraphQL projections, and generates compilable Rust handler code plus a compile-time bridge macro crate (js2rust-bridge-macro)."
@@ -45,7 +45,7 @@ oxc = { version = "0.149", features = ["full"] }
 miniz_oxide = "0.9"
 # Runtime bridge (host_bridge / rt / host_reg! / PRELUDE_CORE) - the Rhai
 # dependency now lives there; this crate only embeds the prelude text.
-js2rust-bridge = { version = "0.1.0", path = "bridge" }
+js2rust-bridge = { version = "0.1.2", path = "bridge" }
 # S4: structural framework-code generation - quote builds the token stream
 # (syntax errors impossible by construction), prettyplease renders it.
 syn = { version = "2", features = ["parsing", "full", "visit"] }

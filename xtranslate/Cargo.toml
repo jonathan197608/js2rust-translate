@@ -1,6 +1,6 @@
 [package]
 name = "cargo-xtranslate"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.96"
 description = "`cargo xtranslate` — inference and codegen subcommands driving JS corpus repair and translation (vendored, not published)."
@@ -19,7 +19,7 @@ name = "cargo-xtranslate"
 path = "src/main.rs"
 
 [dependencies]
-js2rust = { version = "0.5.0", path = ".." }
+js2rust = { version = "0.5.1", path = ".." }
 clap = { version = "4", features = ["derive"] }
 oxc = { version = "0.149", features = ["full"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
