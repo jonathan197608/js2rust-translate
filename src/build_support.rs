@@ -208,20 +208,21 @@ fn translator_root(manifest_dir: &Path) -> Option<PathBuf> {
 
 /// Lexically resolve `.`/`..` in a path (no filesystem access). The vendored
 /// path dep reads `../../tools/js2rust-translate`; normalizing keeps the
-/// guard messages and hashes free of literal `..` fragments.
+/// guard messages and hashes free of literal `..` fragments. Leading `..`
+/// components (the CLI `--config js2rust.toml` runs with a relative base
+/// dir) are preserved verbatim — dropping them would point the guard at a
+/// nonexistent tree.
 fn lexical_abs(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in p.components() {
         match c {
             std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                if matches!(
-                    out.components().next_back(),
-                    Some(std::path::Component::Normal(_))
-                ) {
+            std::path::Component::ParentDir => match out.components().next_back() {
+                Some(std::path::Component::Normal(_)) => {
                     out.pop();
                 }
-            }
+                _ => out.push(".."),
+            },
             other => out.push(other.as_os_str()),
         }
     }
@@ -507,5 +508,23 @@ mod tests {
         assert_ne!(h1, fingerprint(&input_map(&root, &f3)));
 
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lexical_abs_preserves_leading_relative_parents() {
+        // The CLI may run with a relative base dir; the corpus dep path then
+        // starts with `..` — those MUST survive normalization (the guard
+        // otherwise points at a nonexistent tree and disarms silently).
+        let fwd = |p: &Path| lexical_abs(p).to_string_lossy().replace('\\', "/");
+        assert_eq!(
+            fwd(Path::new("../../tools/js2rust-translate")),
+            "../../tools/js2rust-translate"
+        );
+        // A consumable `..` (after a normal component) collapses.
+        assert_eq!(fwd(Path::new("corpus/../translator")), "translator");
+        // Collapse inside a longer path (prefix-agnostic: the leading "D:"
+        // is a prefix on Windows and a normal component elsewhere — both
+        // resolve "b/.." away).
+        assert_eq!(fwd(Path::new("D:/a/b/../c")), "D:/a/c");
     }
 }
