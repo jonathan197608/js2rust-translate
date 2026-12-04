@@ -41,6 +41,13 @@ fn process(config: &std::path::Path) {
         eprintln!("translate_all error: {e}");
         std::process::exit(1);
     });
+    // A manual codegen is the ACCEPTANCE signal for the translator drift
+    // guard in `build_support` (and refreshes the corpus fingerprint too, so
+    // the next build stays a no-op instead of regenerating again).
+    if let Err(warn) = js2rust::build_support::note_codegen_fresh(&base_dir) {
+        eprintln!("warning: codegen ok but the fingerprint refresh failed: {warn}");
+        eprintln!("         the next build.rs run will regenerate or demand a re-run.");
+    }
     println!("\n=== Code Generation Complete ===");
     println!(
         "  Output directory: {}",

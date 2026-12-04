@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased (js2rust)
+
+### build_support
+
+- **Translator drift guard (fail-loud).** The build.rs driver now fingerprints
+  the vendored translator tree — located through the corpus crate's own
+  `js2rust` path dependency — into `.temp/.translator_fingerprint.json`
+  (build caches `target/.temp/.git` pruned; watched via rerun-if-changed on
+  every pruned-tree file and directory). A `git subtree pull` that changes
+  the translator without a codegen in between now FAILS the build with the
+  exact `xtranslate codegen` command to run, instead of silently keeping
+  stale committed products (the corpus fingerprint never tracked the
+  translator, so a pull previously left the gen tree untouched until someone
+  remembered to regenerate — the "fix didn't land" illusion). One-time after
+  upgrading: a checkout with corpus-fresh products but no translator
+  baseline fails once with an "establish the baseline" hint. The manual
+  `xtranslate codegen` and the driver's own corpus-drift regeneration both
+  re-arm the guard.
+- New `build_support::note_codegen_fresh` — shared fingerprint persistence
+  for the manual CLI path (corpus + translator hashes, non-panicking).
+
 ## js2rust 0.5.1 / js2rust-jsrt 0.1.1 / js2rust-bridge 0.1.2 / js2rust-bridge-macro 0.19.1 (2026-12-04)
 
 ### Toolchain
