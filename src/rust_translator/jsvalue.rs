@@ -879,6 +879,21 @@ impl JsValue {
                 self.code
             ),
             (JsType::OptJson, JsType::Json) => other.strict_eq(self),
+            // A string operand vs a typed struct's Value-typed optional field
+            // (`importData.appointment_starttime !==
+            // order.import?.appointment_starttime` — the facet sub-field is
+            // unknown to the schema, so the projection struct carries
+            // `Option<serde_json::Value>`). JS === holds only when the Value
+            // is a string AND equal — same leaf extraction as the (Json,
+            // Str) arm above, one Option deeper. Without this arm the
+            // fallback emits `String == Option<Value>`, which does not
+            // type-check.
+            (JsType::Str, JsType::OptJson) => format!(
+                "{}.as_ref().and_then(|v| v.as_str()).is_some_and(|s| s == {})",
+                crate::rust_translator::expr::method_recv(&other.code),
+                self.code
+            ),
+            (JsType::OptJson, JsType::Str) => other.strict_eq(self),
             // Option local vs JS null/undefined (either sentinel): the value
             // is present. The two sentinels keep chained `!== null &&
             // !== undefined` textually distinct (clippy eq_op).
@@ -1445,4 +1460,56 @@ pub fn rust_escape(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod strict_eq_value_leak_tests {
+    use super::{JsType, JsValue};
+
+    fn v(code: &str, ty: JsType) -> JsValue {
+        JsValue::new(code.to_string(), ty)
+    }
+
+    /// A string operand vs a typed struct's Value field (unknown facet
+    /// sub-field, e.g. `importData.x !== order.import?.x`). The arm must
+    /// extract the string leaf INSIDE the Option — a bare `==` does not
+    /// type-check (`String == Option<Value>`).
+    #[test]
+    fn str_vs_opt_json_extracts_the_string_leaf() {
+        let lhs = v(
+            "u(g(&(import_data), &[K(\"appointment_starttime\")]))",
+            JsType::Str,
+        );
+        let rhs = v(
+            "order.import.as_ref().and_then(|x| x.appointment_starttime.clone())",
+            JsType::OptJson,
+        );
+        let eq = lhs.strict_eq(&rhs);
+        assert!(
+            eq.contains(".as_ref().and_then(|v| v.as_str()).is_some_and(|s| s =="),
+            "leaf extraction missing:\n{eq}"
+        );
+        assert!(
+            !eq.contains(")) =="),
+            "bare == collapse must not remain:\n{eq}"
+        );
+    }
+
+    /// The mirrored order reaches the same arm.
+    #[test]
+    fn opt_json_vs_str_mirrors() {
+        let lhs = v(
+            "order.import.as_ref().and_then(|x| x.appointment_starttime.clone())",
+            JsType::OptJson,
+        );
+        let rhs = v(
+            "u(g(&(import_data), &[K(\"appointment_starttime\")]))",
+            JsType::Str,
+        );
+        let eq = lhs.strict_eq(&rhs);
+        assert!(
+            eq.contains(".as_ref().and_then(|v| v.as_str()).is_some_and(|s| s =="),
+            "mirror must use the same leaf extraction:\n{eq}"
+        );
+    }
 }

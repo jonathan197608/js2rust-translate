@@ -520,6 +520,9 @@ fn proj_leaf_js_ty(
         Some("Int") | Some("Float") => JsType::OptNum,
         Some("String") => JsType::OptStr,
         Some("Boolean") => JsType::Bool,
+        // Unknown-scalar facets leaf: the generated struct field is
+        // `Option<serde_json::Value>` (see projection_leaf_scalar_type).
+        Some("Json") => JsType::OptJson,
         _ => {
             // No scalar leaf type. If the last step is a list/struct,
             // the value is a projection struct or Vec — use OptList for
@@ -713,6 +716,16 @@ pub(super) fn projection_leaf_scalar_type<'a>(
     }
     match node.base_type.as_str() {
         "String" | "Int" | "Float" | "Boolean" => Some(node.base_type.as_str()),
+        // A scalar-shaped leaf whose base_type is neither one of the four
+        // schema scalars nor a schema type: the struct generator's fallback
+        // types the field `serde_json::Value` (projection.rs
+        // field_rust_type, the `_` arm) — the typical shape is an unknown
+        // facet sub-field (`order.import?.appointment_starttime`). Report
+        // "Json" so the chain reader labels the leaf OptJson (Option<Value>,
+        // what the struct REALLY carries); the old OptStr default made
+        // `str === <leaf>` emit `String == Option<Value>` and fail to
+        // compile. Childed nodes stay None — they reference a sub-struct.
+        _ if node.children.is_empty() => Some("Json"),
         _ => None,
     }
 }
