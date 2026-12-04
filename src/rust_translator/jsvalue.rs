@@ -894,6 +894,21 @@ impl JsValue {
                 self.code
             ),
             (JsType::OptJson, JsType::Str) => other.strict_eq(self),
+            // The OptStr twin of the arm above: a dynamic-JSON chain leaf
+            // (`u(g(&obj, &[K("x")]))` — Option<String>, OptStr) vs the
+            // projection's Value-typed optional field (`importData.x !==
+            // order.import?.x`, routes_ab7e2). JS === holds only when both
+            // sides carry the SAME string: unify both as Option<&str> and
+            // compare. None-vs-None (undefined === undefined) is true; a
+            // non-string Value (number/null) extracts to None and JS says
+            // !== — exact. Without this arm the fallback emits
+            // `Option<String> == Option<Value>`, which does not type-check.
+            (JsType::OptStr, JsType::OptJson) => format!(
+                "({} == {}.as_ref().and_then(|v| v.as_str()))",
+                self.opt_str_ref(),
+                crate::rust_translator::expr::method_recv(&other.code)
+            ),
+            (JsType::OptJson, JsType::OptStr) => other.strict_eq(self),
             // Option local vs JS null/undefined (either sentinel): the value
             // is present. The two sentinels keep chained `!== null &&
             // !== undefined` textually distinct (clippy eq_op).
@@ -1510,6 +1525,53 @@ mod strict_eq_value_leak_tests {
         assert!(
             eq.contains(".as_ref().and_then(|v| v.as_str()).is_some_and(|s| s =="),
             "mirror must use the same leaf extraction:\n{eq}"
+        );
+    }
+
+    /// The real routes_ab7e2 shape: the LHS chain leaf is OptStr (a
+    /// dynamic-JSON `u(g(..))` walk — Option<String>), not Str. Both sides
+    /// must unify as Option<&str>; a bare `==` is
+    /// `Option<String> == Option<Value>` (E0308).
+    #[test]
+    fn opt_str_vs_opt_json_unifies_both_sides() {
+        let lhs = v(
+            "u(g(&(import_data), &[K(\"appointment_starttime\")]))",
+            JsType::OptStr,
+        );
+        let rhs = v(
+            "order.import.as_ref().and_then(|x| x.appointment_starttime.clone())",
+            JsType::OptJson,
+        );
+        let eq = lhs.strict_eq(&rhs);
+        assert!(
+            eq.contains(" == order.import.as_ref().and_then(|x| x.appointment_starttime.clone()).as_ref().and_then(|v| v.as_str())"),
+            "one-Option-deeper extraction on the OptJson side missing:\n{eq}"
+        );
+        assert!(
+            eq.starts_with("(u(g(&(import_data), &[K(\"appointment_starttime\")])).as_deref()"),
+            "LHS must compare as Option<&str>:\n{eq}"
+        );
+    }
+
+    /// The mirrored order reaches the same arm.
+    #[test]
+    fn opt_json_vs_opt_str_mirrors() {
+        let lhs = v(
+            "order.import.as_ref().and_then(|x| x.appointment_starttime.clone())",
+            JsType::OptJson,
+        );
+        let rhs = v(
+            "u(g(&(import_data), &[K(\"appointment_starttime\")]))",
+            JsType::OptStr,
+        );
+        let eq = lhs.strict_eq(&rhs);
+        assert!(
+            eq.contains(".as_ref().and_then(|v| v.as_str())"),
+            "mirror must keep the leaf extraction:\n{eq}"
+        );
+        assert!(
+            eq.contains(".as_deref() == "),
+            "mirror must compare the OptStr side as Option<&str>:\n{eq}"
         );
     }
 }
