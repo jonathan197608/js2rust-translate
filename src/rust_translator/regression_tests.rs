@@ -956,3 +956,54 @@ fn batch_e_setmap_family_emission_shapes() {
         assert!(out.contains(shape), "{what}（期望片段 `{shape}`）:\n{out}");
     }
 }
+
+// --------------------------------------------------------- 解构源借用绑定钉子
+// 裸标识符解构源（routes_ab7e2 `const {operator, operator_name} = extra`）在
+// JS 语义下不由解构消费——源局部在解构点之后仍可读。移动绑定
+// `let __destructure_src: Value = extra;` 会 E0382（移动后借用）。
+
+const DESTRUCT_LOCAL_SRC: &str = r#"
+async function main(s) {
+    const req = JSON.parse(s);
+    const {operator, operator_name} = req;
+    return {"op": operator, "data": req["data"], "name": operator_name};
+}
+"#;
+
+#[test]
+fn destructure_local_identifier_binds_a_borrow() {
+    let out = translate("func/destructure_local.js", DESTRUCT_LOCAL_SRC);
+    // 隐式源必须是 &Value 借用而非移动绑定
+    assert!(
+        out.contains(": &serde_json::Value = &req;"),
+        "裸标识符解构源应绑定借用（&req）:\n{out}"
+    );
+    assert!(
+        !out.contains(": serde_json::Value = req;"),
+        "不得移动绑定源局部:\n{out}"
+    );
+    // 字段读取仍走 .get().cloned()（&Value 不变）
+    assert!(
+        out.contains(".get(\"operator\")"),
+        "字段读取应保持 .get 形态:\n{out}"
+    );
+}
+
+const DESTRUCT_CALL_SRC: &str = r#"
+async function main(s) {
+    const {operator} = JSON.parse(s);
+    return {"op": operator};
+}
+"#;
+
+#[test]
+fn destructure_call_initializer_still_moves() {
+    // 非裸标识符初始化（调用表达式临时值）保持移动绑定：调用结果
+    // nothing else 引用，move 语义等价，且 `.await?` 形态不能借
+    // （临时生命周期扩展不穿透 `?`）。
+    let out = translate("func/destructure_call.js", DESTRUCT_CALL_SRC);
+    assert!(
+        !out.contains(": &serde_json::Value = &"),
+        "非标识符初始化不得借（await? 临时会悬挂）:\n{out}"
+    );
+}

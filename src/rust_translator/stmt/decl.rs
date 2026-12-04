@@ -37,12 +37,37 @@ pub(super) fn translate_object_destructure(
     }
     // The hidden source Value. Bind it so repeated `.get` calls do not
     // re-evaluate the initializer (the corpus calls a function here).
+    //
+    // A BARE-IDENTIFIER initializer is a local (route param / JSON.parse
+    // binding) that JS keeps alive after the destructuring — routes_ab7e2
+    // `const {operator, operator_name} = extra` reads `extra` again right
+    // below. A move binding (`let _: Value = extra;`) consumes the local and
+    // every later read fails E0382 (borrow of moved value). Bind a BORROW
+    // instead: the per-field reads are `.get("f").cloned()` on `&Value`,
+    // which works identically, and NLL ends the borrow at the last field
+    // read so the source local stays fully usable afterwards.
+    //
+    // Every other initializer is an expression whose value nothing else can
+    // reference (host/helper call results, from_str(..) temporaries) — keep
+    // the move binding. NOT `&` for those: the `.await?` call form
+    // (routes_0096f `host.run_fn_dyn(..).await?`) would drop its temporary
+    // before the borrow (lifetime extension does not propagate through `?`).
     let src = format!("__destructure_src_{}", op.span.start);
-    let mut out = format!(
-        "    let {}: serde_json::Value = {};\n",
-        src,
-        crate::rust_translator::expr::unwrap_outer_parens(&v.code)
-    );
+    let init_is_local_ident = matches!(init, Expression::Identifier(_))
+        && v.code
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && v.code.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let mut out = if init_is_local_ident {
+        format!("    let {}: &serde_json::Value = &{};\n", src, v.code)
+    } else {
+        format!(
+            "    let {}: serde_json::Value = {};\n",
+            src,
+            crate::rust_translator::expr::unwrap_outer_parens(&v.code)
+        )
+    };
 
     for bp in &op.properties {
         let field = match &bp.key {
