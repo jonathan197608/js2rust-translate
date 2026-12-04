@@ -110,7 +110,11 @@ fn run(
         &subset,
         "验证子集投影（验证范围；只 S1/S2/S3 对账以此为准确）",
     ));
-    md.push_str("## 排除集差异（exclusion diff）\n\n");
+    // Wording is the historical "差分" (old-repo doc and the corpus-side
+    // sync pin both use it); the 0.5.0 flat-repo migration had regressed it
+    // to "差异", which broke the committed doc's pin the first time the
+    // corpus regenerated SEMANTIC_SUBSET.md with this renderer.
+    md.push_str("## 排除集差分（exclusion diff）\n\n");
     md.push_str("> 空集为空 → 排除对验证范围无损。非空项在语言修复后重新收录。\n\n");
     md.push_str("| key | dropped count |\n|---|---:|\n");
     for (k, n) in &dropped {

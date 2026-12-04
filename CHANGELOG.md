@@ -2,6 +2,15 @@
 
 ## Unreleased (js2rust)
 
+### xtranslate survey
+
+- Section header "排除集差异" → **"排除集差分（exclusion diff）"** — restoring the
+  historical wording (old-repo doc and the corpus-side `semantic_subset` pin
+  both assert 差分). The 0.5.0 flat-repo migration had silently regressed it;
+  the mismatch stayed invisible until the vendored corpus regenerated
+  `docs/SEMANTIC_SUBSET.md` for the 963 alignment and its sync pin failed.
+  Regenerating the doc with this fix restores the pin.
+
 ### build_support
 
 - **Translator drift guard (fail-loud).** The build.rs driver now fingerprints
