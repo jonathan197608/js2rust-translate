@@ -30,7 +30,7 @@ spec_basis = "tc39.es/ecma262 snapshot 2026-11-01 (edition draft); Annex B entri
 
 [[anchor]]
 id = "jsrt.date.parse"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "parse"
 kind = "runtime"
 clause = "21.4.3.2"
@@ -42,7 +42,7 @@ note = "+ 21.4.1.2 Date Time String Format; invalid -> 0 (JS NaN); .mmm and Z su
 
 [[anchor]]
 id = "jsrt.date.parts"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "parts"
 kind = "runtime"
 clause = "none"
@@ -54,7 +54,7 @@ note = "project helper: LocalTZA arithmetic shared by the 21.4.4.x getters"
 
 [[anchor]]
 id = "jsrt.date.from_ymd"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "from_ymd"
 kind = "runtime"
 clause = "21.4.2.1"
@@ -66,7 +66,7 @@ note = "divergence: out-of-range months NOT normalised (ES MakeDay does); day ro
 
 [[anchor]]
 id = "jsrt.date.year"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "year"
 kind = "runtime"
 clause = "21.4.4.4"
@@ -78,7 +78,7 @@ note = ""
 
 [[anchor]]
 id = "jsrt.date.month"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "month"
 kind = "runtime"
 clause = "21.4.4.8"
@@ -90,7 +90,7 @@ note = ""
 
 [[anchor]]
 id = "jsrt.date.day"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "day"
 kind = "runtime"
 clause = "21.4.4.2"
@@ -102,7 +102,7 @@ note = ""
 
 [[anchor]]
 id = "jsrt.date.hour"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "hour"
 kind = "runtime"
 clause = "21.4.4.5"
@@ -114,7 +114,7 @@ note = ""
 
 [[anchor]]
 id = "jsrt.date.minute"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "minute"
 kind = "runtime"
 clause = "21.4.4.7"
@@ -126,7 +126,7 @@ note = "batch F3: S3 cross-checked against test262 getMinutes/this-value-valid-d
 
 [[anchor]]
 id = "jsrt.date.second"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "second"
 kind = "runtime"
 clause = "21.4.4.9"
@@ -138,7 +138,7 @@ note = "batch F3: S3 cross-checked against test262 getSeconds/this-value-valid-d
 
 [[anchor]]
 id = "jsrt.date.milli"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "milli"
 kind = "runtime"
 clause = "21.4.4.6"
@@ -150,7 +150,7 @@ note = "negative instants: rem_euclid matches ES getter behaviour"
 
 [[anchor]]
 id = "jsrt.date.set_hours"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "set_hours"
 kind = "runtime"
 clause = "21.4.4.22"
@@ -162,7 +162,7 @@ note = ""
 
 [[anchor]]
 id = "jsrt.date.set_day"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "set_day"
 kind = "runtime"
 clause = "21.4.4.20"
@@ -174,7 +174,7 @@ note = ""
 
 [[anchor]]
 id = "jsrt.date.set_year"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "set_year"
 kind = "runtime"
 clause = "21.4.4.21"
@@ -186,7 +186,7 @@ note = "corpus setYear sites lowered to setFullYear; Annex B.2.4.8 two-digit set
 
 [[anchor]]
 id = "jsrt.date.set_month"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "set_month"
 kind = "runtime"
 clause = "21.4.4.25"
@@ -198,7 +198,7 @@ note = ""
 
 [[anchor]]
 id = "jsrt.date.format"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "format"
 kind = "runtime"
 clause = "none"
@@ -210,7 +210,7 @@ note = "project dialect: Java SimpleDateFormat tokens, not an ECMA formatter"
 
 [[anchor]]
 id = "jsrt.date.day_of_week"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "day_of_week"
 kind = "runtime"
 clause = "21.4.4.3"
@@ -222,7 +222,7 @@ note = ""
 
 [[anchor]]
 id = "jsrt.date.component_get"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "component_get"
 kind = "runtime"
 clause = "aggregate"
@@ -234,7 +234,7 @@ note = "aggregate over 21.4.4.2/3/4/5/6/7/8/9 + getTime; getYear folded to getFu
 
 [[anchor]]
 id = "jsrt.date.component_set"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "component_set"
 kind = "runtime"
 clause = "aggregate"
@@ -246,7 +246,7 @@ note = "aggregate over 21.4.4.20/21/22/25 + setMinutes/setSeconds/setMillisecond
 
 [[anchor]]
 id = "jsrt.date.to_iso"
-path = "crates/js2rust-bridge/src/jsrt/date.rs"
+path = "jsrt/src/date.rs"
 fn = "to_iso"
 kind = "runtime"
 clause = "21.4.4.36"
@@ -258,7 +258,7 @@ note = "out-of-range years format {:04} (ES extends with +/-); corpus stays 4-di
 
 [[anchor]]
 id = "jsrt.misc.gen_verify_code"
-path = "crates/js2rust-bridge/src/jsrt/misc.rs"
+path = "jsrt/src/misc.rs"
 fn = "gen_verify_code"
 kind = "runtime"
 clause = "composite"
@@ -270,7 +270,7 @@ note = "21.3.2.16 Math.floor + 21.3.2.28 Math.random; project composite semantic
 
 [[anchor]]
 id = "jsrt.misc.is_preview"
-path = "crates/js2rust-bridge/src/jsrt/misc.rs"
+path = "jsrt/src/misc.rs"
 fn = "is_preview"
 kind = "runtime"
 clause = "none"
@@ -282,7 +282,7 @@ note = "deployment policy, not an ECMA semantic"
 
 [[anchor]]
 id = "jsrt.misc.code_is_8_digits"
-path = "crates/js2rust-bridge/src/jsrt/misc.rs"
+path = "jsrt/src/misc.rs"
 fn = "code_is_8_digits"
 kind = "runtime"
 clause = "none"
@@ -294,7 +294,7 @@ note = "project shape check"
 
 [[anchor]]
 id = "jsrt.misc.random_f64"
-path = "crates/js2rust-bridge/src/jsrt/misc.rs"
+path = "jsrt/src/misc.rs"
 fn = "random_f64"
 kind = "runtime"
 clause = "21.3.2.28"
@@ -306,7 +306,7 @@ note = "range [0,1) is spec'd; the draw is unspecified by ECMA-262 and stays pro
 
 [[anchor]]
 id = "jsrt.misc.default_ai_wait_time"
-path = "crates/js2rust-bridge/src/jsrt/misc.rs"
+path = "jsrt/src/misc.rs"
 fn = "default_ai_wait_time"
 kind = "runtime"
 clause = "composite"
@@ -318,7 +318,7 @@ note = "21.3.2.16 + 21.3.2.28 composite over the JS source expression"
 
 [[anchor]]
 id = "jsrt.misc.parse_int"
-path = "crates/js2rust-bridge/src/jsrt/misc.rs"
+path = "jsrt/src/misc.rs"
 fn = "parse_int"
 kind = "runtime"
 clause = "19.2.4"
@@ -330,7 +330,7 @@ note = "runtime half of expr.number.parse_int (emitter in expr.rs lower_parse_in
 
 [[anchor]]
 id = "jsrt.misc.parse_float"
-path = "crates/js2rust-bridge/src/jsrt/misc.rs"
+path = "jsrt/src/misc.rs"
 fn = "parse_float"
 kind = "runtime"
 clause = "19.2.5"
@@ -342,7 +342,7 @@ note = "runtime half of expr.number.parse_float (emitter in expr.rs lower_parse_
 
 [[anchor]]
 id = "jsrt.misc.js_template_stringify"
-path = "crates/js2rust-bridge/src/jsrt/misc.rs"
+path = "jsrt/src/misc.rs"
 fn = "js_template_stringify"
 kind = "runtime"
 clause = "25.5.4.3"
@@ -354,7 +354,7 @@ note = "quote-less variant of QuoteJSONString for GraphQL fragment interpolation
 
 [[anchor]]
 id = "jsrt.regex.test"
-path = "crates/js2rust-bridge/src/jsrt/regex.rs"
+path = "jsrt/src/regex.rs"
 fn = "test"
 kind = "runtime"
 clause = "22.2.6.16"
@@ -366,7 +366,7 @@ note = "+ 22.2.7.2 RegExpBuiltinExec; rust regex engine = ECMAScript syntax subs
 
 [[anchor]]
 id = "jsrt.regex.captures"
-path = "crates/js2rust-bridge/src/jsrt/regex.rs"
+path = "jsrt/src/regex.rs"
 fn = "captures"
 kind = "runtime"
 clause = "22.2.6.2"
@@ -378,7 +378,7 @@ note = "match-array shape; absent group -> null (serialises like JS undefined)"
 
 [[anchor]]
 id = "jsrt.regex.replace"
-path = "crates/js2rust-bridge/src/jsrt/regex.rs"
+path = "jsrt/src/regex.rs"
 fn = "replace"
 kind = "runtime"
 clause = "22.1.3.19"
@@ -390,7 +390,7 @@ note = "+ 22.2.6.11 RegExp [Symbol.replace]; divergence: replaces ALL matches un
 
 [[anchor]]
 id = "jsrt.regex.split"
-path = "crates/js2rust-bridge/src/jsrt/regex.rs"
+path = "jsrt/src/regex.rs"
 fn = "split"
 kind = "runtime"
 clause = "22.1.3.23"
@@ -402,7 +402,7 @@ note = "+ 22.2.6.14 RegExp [Symbol.split]; divergence: capture groups NOT interl
 
 [[anchor]]
 id = "jsrt.regex.exec"
-path = "crates/js2rust-bridge/src/jsrt/regex.rs"
+path = "jsrt/src/regex.rs"
 fn = "exec"
 kind = "runtime"
 clause = "22.2.6.2"
@@ -414,7 +414,7 @@ note = "global-scan primitive on explicit char-unit last_index (corpus routes/11
 
 [[anchor]]
 id = "jsrt.regex.match_all"
-path = "crates/js2rust-bridge/src/jsrt/regex.rs"
+path = "jsrt/src/regex.rs"
 fn = "match_all"
 kind = "runtime"
 clause = "22.1.3.14"
@@ -426,7 +426,7 @@ note = "global form of 22.1.3.13 match: whole matches only, groups dropped"
 
 [[anchor]]
 id = "prelude.encode_uri_component"
-path = "crates/js2rust-bridge/src/prelude_native.rs"
+path = "bridge/src/prelude_native.rs"
 fn = "encode_uri_component"
 kind = "runtime"
 clause = "19.2.6.4"
@@ -438,7 +438,7 @@ note = "+ Encode AO (19.2.6.5 / legacy 19.5.4.1); unreserved set A-Za-z0-9-_.!~*
 
 [[anchor]]
 id = "prelude.decode_uri_component"
-path = "crates/js2rust-bridge/src/prelude_native.rs"
+path = "bridge/src/prelude_native.rs"
 fn = "decode_uri_component"
 kind = "runtime"
 clause = "19.2.6.2"
@@ -450,7 +450,7 @@ note = "+ Decode AO (19.2.6.6 / legacy 19.5.4.2); malformed sequence -> Err (JS:
 
 [[anchor]]
 id = "prelude.unescape"
-path = "crates/js2rust-bridge/src/prelude_native.rs"
+path = "bridge/src/prelude_native.rs"
 fn = "unescape"
 kind = "runtime"
 clause = "B.2.2"
@@ -462,7 +462,7 @@ note = "+ B.2.2.1 Unescape; %XX -> Latin-1 code unit (NOT a UTF-8 byte)"
 
 [[anchor]]
 id = "prelude.escape"
-path = "crates/js2rust-bridge/src/prelude_native.rs"
+path = "bridge/src/prelude_native.rs"
 fn = "escape"
 kind = "runtime"
 clause = "B.2.1"
@@ -476,7 +476,7 @@ note = "+ B.2.1.1 Escape; <=0xFF -> %XX, else %uXXXX; ASTRAL DIVERGENCE (t262 es
 
 [[anchor]]
 id = "expr.math.all"
-path = "crates/js2rust/src/rust_translator/expr/ctor.rs"
+path = "src/rust_translator/expr/ctor.rs"
 fn = "translate_math_call"
 kind = "emitted"
 clause = "21.3.2"
@@ -488,7 +488,7 @@ note = "per-method: round 21.3.2.29 floor 21.3.2.16 ceil 21.3.2.10 abs 21.3.2.1 
 
 [[anchor]]
 id = "expr.json.parse"
-path = "crates/js2rust/src/rust_translator/expr/call.rs"
+path = "src/rust_translator/expr/call.rs"
 fn = "translate_call (JSON.parse arm)"
 kind = "emitted"
 clause = "25.5.2"
@@ -500,7 +500,7 @@ note = "divergence: reviver unsupported; unparsable -> Null (JS: SyntaxError)"
 
 [[anchor]]
 id = "expr.json.stringify"
-path = "crates/js2rust/src/rust_translator/expr/call.rs"
+path = "src/rust_translator/expr/call.rs"
 fn = "translate_call (JSON.stringify arm)"
 kind = "emitted"
 clause = "25.5.4"
@@ -512,7 +512,7 @@ note = "divergence: replacer/space unsupported; serde_json serialization"
 
 [[anchor]]
 id = "expr.new.date"
-path = "crates/js2rust/src/rust_translator/expr/ctor.rs"
+path = "src/rust_translator/expr/ctor.rs"
 fn = "translate_date_new"
 kind = "emitted"
 clause = "21.4.2.1"
@@ -524,7 +524,7 @@ note = "string arg feeds jsrt.date.parse; value domain epoch-ms i64 (no Date obj
 
 [[anchor]]
 id = "expr.new.error"
-path = "crates/js2rust/src/rust_translator/expr/ctor.rs"
+path = "src/rust_translator/expr/ctor.rs"
 fn = "translate_error_new"
 kind = "emitted"
 clause = "19.5.6.1"
@@ -536,7 +536,7 @@ note = "object shape dropped: message-only (Rust error channel is String)"
 
 [[anchor]]
 id = "expr.new.set"
-path = "crates/js2rust/src/rust_translator/expr/ctor.rs"
+path = "src/rust_translator/expr/ctor.rs"
 fn = "translate_set_new"
 kind = "emitted"
 clause = "24.2.1.1"
@@ -548,7 +548,7 @@ note = "Vec<String> backing + construction-time dedup; set algebra lowered to Ve
 
 [[anchor]]
 id = "expr.new.map"
-path = "crates/js2rust/src/rust_translator/expr/ctor.rs"
+path = "src/rust_translator/expr/ctor.rs"
 fn = "translate_map_new"
 kind = "emitted"
 clause = "24.1.1.1"
@@ -560,7 +560,7 @@ note = "corpus uses zero-arg constructor only"
 
 [[anchor]]
 id = "expr.number.parse_int"
-path = "crates/js2rust/src/rust_translator/expr.rs"
+path = "src/rust_translator/expr.rs"
 fn = "lower_parse_int"
 kind = "emitted"
 clause = "19.2.4"
@@ -572,7 +572,7 @@ note = "B1 fix 2026-11-26: delegated to jsrt::misc::parse_int (prefix parse + Na
 
 [[anchor]]
 id = "expr.number.parse_float"
-path = "crates/js2rust/src/rust_translator/expr.rs"
+path = "src/rust_translator/expr.rs"
 fn = "lower_parse_float"
 kind = "emitted"
 clause = "19.2.5"
@@ -592,7 +592,7 @@ note = "B1: delegated to jsrt::misc::parse_float; N32 fixed the NaN sentinel, B1
 
 [[anchor]]
 id = "expr.str.char_at"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "22.1.3.2"
@@ -604,7 +604,7 @@ note = "chars().nth (BMP-exact); out of range -> \"\"; astral char returns the s
 
 [[anchor]]
 id = "expr.str.char_code_at"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_char_code_at"
 kind = "emitted"
 clause = "22.1.3.3"
@@ -616,7 +616,7 @@ note = "divergences registered: out-of-range yields 0 vs NaN (corpus guards i < 
 
 [[anchor]]
 id = "expr.str.ends_with"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_ends_with"
 kind = "emitted"
 clause = "22.1.3.7"
@@ -628,7 +628,7 @@ note = "str::ends_with; optional position argument not translated (corpus never 
 
 [[anchor]]
 id = "expr.str.includes"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_includes"
 kind = "emitted"
 clause = "22.1.3.8"
@@ -640,7 +640,7 @@ note = "str::contains / slice membership; optional position not translated (corp
 
 [[anchor]]
 id = "expr.str.index_of"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_index_of"
 kind = "emitted"
 clause = "22.1.3.9"
@@ -652,7 +652,7 @@ note = "C1 fix 2026-11-27: delegated to jsrt::misc::index_of_units — the byte 
 
 [[anchor]]
 id = "expr.str.last_index_of"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_last_index_of"
 kind = "emitted"
 clause = "22.1.3.11"
@@ -664,7 +664,7 @@ note = "C1 fix: delegated to jsrt::misc::last_index_of_units (rfind's byte offse
 
 [[anchor]]
 id = "expr.str.locale_compare"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "22.1.3.12"
@@ -676,7 +676,7 @@ note = "ordinal (byte-order) comparison returning the sign; JS ICU collation is 
 
 [[anchor]]
 id = "expr.str.pad_start"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_pad_start"
 kind = "emitted"
 clause = "22.1.3.17"
@@ -688,7 +688,7 @@ note = "format! fixed-width right-align on the char count (== UTF-16 units for B
 
 [[anchor]]
 id = "expr.str.repeat"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "22.1.3.18"
@@ -700,7 +700,7 @@ note = "str::repeat on the count as usize; a negative count is a huge allocation
 
 [[anchor]]
 id = "expr.str.replace_all"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_replace_all"
 kind = "emitted"
 clause = "22.1.3.20"
@@ -712,7 +712,7 @@ note = "str::replace (all) / replacen (first); $&/$1 replacement-PATTERN expansi
 
 [[anchor]]
 id = "expr.str.slice"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_slice"
 kind = "emitted"
 clause = "22.1.3.22"
@@ -724,7 +724,7 @@ note = "C1 fix: start>end now yields EMPTY (ES does not swap; the old emission s
 
 [[anchor]]
 id = "expr.str.starts_with"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_starts_with"
 kind = "emitted"
 clause = "22.1.3.24"
@@ -736,7 +736,7 @@ note = "str::starts_with; optional position argument not translated (corpus neve
 
 [[anchor]]
 id = "expr.str.substring"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_substring"
 kind = "emitted"
 clause = "22.1.3.25"
@@ -748,7 +748,7 @@ note = "char-based bounds, negative->0 clamp, start>end swap, missing end -> to-
 
 [[anchor]]
 id = "expr.str.to_lower"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_to_lower_upper_case"
 kind = "emitted"
 clause = "22.1.3.28"
@@ -760,7 +760,7 @@ note = "str::to_lowercase full Unicode mapping == JS locale-independent ToLowerC
 
 [[anchor]]
 id = "expr.str.to_upper"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_to_lower_upper_case"
 kind = "emitted"
 clause = "22.1.3.30"
@@ -772,7 +772,7 @@ note = "str::to_uppercase full mapping (ß -> SS) == JS ToUpperCase"
 
 [[anchor]]
 id = "expr.str.trim"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "22.1.3.32"
@@ -784,7 +784,7 @@ note = "C1 fix: delegated to jsrt::misc::js_trim (JS TrimString set — U+FEFF t
 
 [[anchor]]
 id = "expr.num.to_fixed"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_to_fixed"
 kind = "emitted"
 clause = "21.1.3.3"
@@ -796,7 +796,7 @@ note = "format! on the binary f64; Rust ties-to-even vs ES larger-n on exact bin
 
 [[anchor]]
 id = "expr.obj.has_own"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "20.1.3.2"
@@ -808,7 +808,7 @@ note = "key presence on a JSON object (get(k).is_some()); ES coerces the key to 
 
 [[anchor]]
 id = "expr.arr.at"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_at"
 kind = "emitted"
 clause = "23.1.3.1"
@@ -820,7 +820,7 @@ note = "literal index only (negative counts from the end); out of bounds None (u
 
 [[anchor]]
 id = "expr.arr.length"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_length"
 kind = "emitted"
 clause = "23.1.4.1"
@@ -832,7 +832,7 @@ note = "element count; string-instance length is expr.str.length via the chain p
 
 [[anchor]]
 id = "expr.str.length"
-path = "crates/js2rust/src/rust_translator/expr/chain.rs"
+path = "src/rust_translator/expr/chain.rs"
 fn = "js_len_of_opt_value"
 kind = "emitted"
 clause = "22.1.4.1"
@@ -844,7 +844,7 @@ note = "chars().count() (BMP-exact vs UTF-16 units; astral counts 1 vs 2 — reg
 
 [[anchor]]
 id = "jsrt.misc.index_of_units"
-path = "crates/js2rust-bridge/src/jsrt/misc.rs"
+path = "jsrt/src/misc.rs"
 fn = "index_of_units"
 kind = "runtime"
 clause = "22.1.3.9"
@@ -856,7 +856,7 @@ note = "runtime half of expr.str.index_of; char-unit offset (byte offset + chars
 
 [[anchor]]
 id = "jsrt.misc.last_index_of_units"
-path = "crates/js2rust-bridge/src/jsrt/misc.rs"
+path = "jsrt/src/misc.rs"
 fn = "last_index_of_units"
 kind = "runtime"
 clause = "22.1.3.11"
@@ -868,7 +868,7 @@ note = "runtime half of expr.str.last_index_of; same byte->char conversion and B
 
 [[anchor]]
 id = "jsrt.misc.js_trim"
-path = "crates/js2rust-bridge/src/jsrt/misc.rs"
+path = "jsrt/src/misc.rs"
 fn = "js_trim"
 kind = "runtime"
 clause = "22.1.3.32"
@@ -885,7 +885,7 @@ note = "runtime half of expr.str.trim; strips the JS WhiteSpace + LineTerminator
 
 [[anchor]]
 id = "expr.arr.push"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_push"
 kind = "emitted"
 clause = "23.1.3.23"
@@ -897,7 +897,7 @@ note = "statement-position push/extend; the expression value (new length) is Uni
 
 [[anchor]]
 id = "expr.arr.shift"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "23.1.3.27"
@@ -909,7 +909,7 @@ note = "remove(0), empty -> None (undefined)"
 
 [[anchor]]
 id = "expr.arr.unshift"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_unshift"
 kind = "emitted"
 clause = "23.1.3.37"
@@ -921,7 +921,7 @@ note = "prepend in argument order, returns the new length"
 
 [[anchor]]
 id = "expr.arr.splice"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_splice"
 kind = "emitted"
 clause = "23.1.3.31"
@@ -933,7 +933,7 @@ note = "registered: delete count must be literal 1; negative index not modeled (
 
 [[anchor]]
 id = "expr.arr.join"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_join"
 kind = "emitted"
 clause = "23.1.3.18"
@@ -945,7 +945,7 @@ note = "missing separator -> \",\"; registered: non-string JSON elements stringi
 
 [[anchor]]
 id = "expr.arr.sort"
-path = "crates/js2rust/src/rust_translator/expr/array_ops/sort.rs"
+path = "src/rust_translator/expr/array_ops/sort.rs"
 fn = "translate_vec_sort"
 kind = "emitted"
 clause = "23.1.3.30"
@@ -957,7 +957,7 @@ note = "sort_by over a clone; comparator date-diff/localeCompare/ternary/numeric
 
 [[anchor]]
 id = "expr.arr.concat"
-path = "crates/js2rust/src/rust_translator/expr/array_ops/sources.rs"
+path = "src/rust_translator/expr/array_ops/sources.rs"
 fn = "translate_vec_concat"
 kind = "emitted"
 clause = "23.1.3.2"
@@ -969,7 +969,7 @@ note = "new array, one-level flatten; registered: only VecStr+VecStr and the Jso
 
 [[anchor]]
 id = "expr.arr.find"
-path = "crates/js2rust/src/rust_translator/expr/array_ops/search.rs"
+path = "src/rust_translator/expr/array_ops/search.rs"
 fn = "translate_array_search"
 kind = "emitted"
 clause = "23.1.3.9"
@@ -981,7 +981,7 @@ note = "first match None when absent; callback element-only (index/array tail un
 
 [[anchor]]
 id = "expr.arr.some"
-path = "crates/js2rust/src/rust_translator/expr/array_ops/search.rs"
+path = "src/rust_translator/expr/array_ops/search.rs"
 fn = "translate_array_search"
 kind = "emitted"
 clause = "23.1.3.29"
@@ -993,7 +993,7 @@ note = "any(); empty -> false; element-only callback"
 
 [[anchor]]
 id = "expr.arr.every"
-path = "crates/js2rust/src/rust_translator/expr/array_ops/search.rs"
+path = "src/rust_translator/expr/array_ops/search.rs"
 fn = "translate_array_search"
 kind = "emitted"
 clause = "23.1.3.6"
@@ -1005,7 +1005,7 @@ note = "all(); empty -> true; element-only callback"
 
 [[anchor]]
 id = "expr.arr.filter"
-path = "crates/js2rust/src/rust_translator/expr/array_ops/search.rs"
+path = "src/rust_translator/expr/array_ops/search.rs"
 fn = "translate_array_search"
 kind = "emitted"
 clause = "23.1.3.8"
@@ -1017,7 +1017,7 @@ note = "predicate filter over the list; element-only callback"
 
 [[anchor]]
 id = "expr.arr.find_index"
-path = "crates/js2rust/src/rust_translator/expr/array_ops/search.rs"
+path = "src/rust_translator/expr/array_ops/search.rs"
 fn = "translate_array_search"
 kind = "emitted"
 clause = "23.1.3.10"
@@ -1029,7 +1029,7 @@ note = "position, -1 when absent; element-only callback"
 
 [[anchor]]
 id = "expr.arr.map"
-path = "crates/js2rust/src/rust_translator/expr/array_ops/map.rs"
+path = "src/rust_translator/expr/array_ops/map.rs"
 fn = "translate_array_map"
 kind = "emitted"
 clause = "23.1.3.21"
@@ -1041,7 +1041,7 @@ note = "element-wise transform; index param supported where corpus uses it; arra
 
 [[anchor]]
 id = "expr.arr.flat_map"
-path = "crates/js2rust/src/rust_translator/expr/array_ops/map.rs"
+path = "src/rust_translator/expr/array_ops/map.rs"
 fn = "translate_array_map"
 kind = "emitted"
 clause = "23.1.3.14"
@@ -1053,7 +1053,7 @@ note = "split-body flatten (flat_map); same callback-tail note as map"
 
 [[anchor]]
 id = "expr.arr.reduce"
-path = "crates/js2rust/src/rust_translator/expr/array_ops/reduce.rs"
+path = "src/rust_translator/expr/array_ops/reduce.rs"
 fn = "translate_array_reduce_fold"
 kind = "emitted"
 clause = "23.1.3.24"
@@ -1070,7 +1070,7 @@ note = "registered: init argument REQUIRED (no-init reduce rejected — corpus a
 
 [[anchor]]
 id = "expr.num.is_integer"
-path = "crates/js2rust/src/rust_translator/expr.rs"
+path = "src/rust_translator/expr.rs"
 fn = "translate_number_static"
 kind = "emitted"
 clause = "21.1.2.3"
@@ -1082,7 +1082,7 @@ note = "i64 true (integer by construction); f64 fract()==0 (NaN false); OptNum p
 
 [[anchor]]
 id = "expr.num.is_finite"
-path = "crates/js2rust/src/rust_translator/expr.rs"
+path = "src/rust_translator/expr.rs"
 fn = "translate_number_static"
 kind = "emitted"
 clause = "21.1.2.2"
@@ -1094,7 +1094,7 @@ note = "2026-12-01: clause text read from tc39.es multipage (numbers-and-dates):
 
 [[anchor]]
 id = "expr.num.is_safe_integer"
-path = "crates/js2rust/src/rust_translator/expr.rs"
+path = "src/rust_translator/expr.rs"
 fn = "translate_number_static"
 kind = "emitted"
 clause = "21.1.2.5"
@@ -1106,7 +1106,7 @@ note = "integer + |x| <= 2^53-1; f64 arm excludes NaN/Inf via is_finite. Batch F
 
 [[anchor]]
 id = "expr.num.is_nan"
-path = "crates/js2rust/src/rust_translator/expr.rs"
+path = "src/rust_translator/expr.rs"
 fn = "translate_number_static"
 kind = "emitted"
 clause = "21.1.2.4"
@@ -1118,7 +1118,7 @@ note = "i64 false; f64 is_nan(); OptNum map_or false (undefined.isNaN() is false
 
 [[anchor]]
 id = "expr.global.is_nan"
-path = "crates/js2rust/src/rust_translator/expr/call.rs"
+path = "src/rust_translator/expr/call.rs"
 fn = "translate_call"
 kind = "emitted"
 clause = "19.2.3"
@@ -1130,7 +1130,7 @@ note = "global isNaN (Number coercion then NaN test); registered: the Num arm fo
 
 [[anchor]]
 id = "expr.global.number"
-path = "crates/js2rust/src/rust_translator/expr/call.rs"
+path = "src/rust_translator/expr/call.rs"
 fn = "translate_call"
 kind = "emitted"
 clause = "21.1.1.1"
@@ -1142,7 +1142,7 @@ note = "Number(value) ToNumber via str_to_js_number (JS TrimString set); batch F
 
 [[anchor]]
 id = "expr.global.string"
-path = "crates/js2rust/src/rust_translator/expr/call.rs"
+path = "src/rust_translator/expr/call.rs"
 fn = "translate_call"
 kind = "emitted"
 clause = "22.1.1.1"
@@ -1154,7 +1154,7 @@ note = "String(value) display coercion; registered: a Json object/array renders 
 
 [[anchor]]
 id = "expr.setmap.get"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "24.1.3.6"
@@ -1166,7 +1166,7 @@ note = "Map.get -> Option<String>/OptJson (missing key undefined), linear find o
 
 [[anchor]]
 id = "expr.setmap.set"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "24.1.3.11"
@@ -1178,7 +1178,7 @@ note = "upsert on the entry vec, insertion order kept; statement-position value 
 
 [[anchor]]
 id = "expr.setmap.has"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_has"
 kind = "emitted"
 clause = "24.1.3.9"
@@ -1190,7 +1190,7 @@ note = "key membership (StrMap/JsonMap); Set.has rides the same arm (ES 24.2.4.8
 
 [[anchor]]
 id = "expr.setmap.delete"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "24.1.3.3"
@@ -1202,7 +1202,7 @@ note = "retain(non-matching) on the entry vec; Set.delete rides the same arm (ES
 
 [[anchor]]
 id = "expr.setmap.keys"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "24.1.3.10"
@@ -1214,7 +1214,7 @@ note = "key column in insertion order (feeds new Set(..) dedup); Set.keys is the
 
 [[anchor]]
 id = "expr.setmap.values"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "24.1.3.13"
@@ -1226,7 +1226,7 @@ note = "value column in insertion order; Set.values rides the same arm (ES 24.2.
 
 [[anchor]]
 id = "expr.setmap.add"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_add"
 kind = "emitted"
 clause = "24.2.4.1"
@@ -1238,7 +1238,7 @@ note = "push when absent (String identity; corpus stores strings only)"
 
 [[anchor]]
 id = "expr.setmap.size"
-path = "crates/js2rust/src/rust_translator/expr/chain.rs"
+path = "src/rust_translator/expr/chain.rs"
 fn = "apply_links_on_value"
 kind = "emitted"
 clause = "24.1.4"
@@ -1250,7 +1250,7 @@ note = "`.size` on the StrSet/StrMap representation -> entry count (len as i64);
 
 [[anchor]]
 id = "expr.date.set_minutes"
-path = "crates/js2rust/src/rust_translator/expr/ctor.rs"
+path = "src/rust_translator/expr/ctor.rs"
 fn = "translate_date_method_call"
 kind = "emitted"
 clause = "21.4.4.24"
@@ -1262,7 +1262,7 @@ note = "setMinutes delegates to date::component_set (keeps hour/second/ms; out-o
 
 [[anchor]]
 id = "expr.date.set_seconds"
-path = "crates/js2rust/src/rust_translator/expr/ctor.rs"
+path = "src/rust_translator/expr/ctor.rs"
 fn = "translate_date_method_call"
 kind = "emitted"
 clause = "21.4.4.26"
@@ -1274,7 +1274,7 @@ note = "setSeconds rides the same component_set arm (minutes/ms kept, values rol
 
 [[anchor]]
 id = "expr.object.values"
-path = "crates/js2rust/src/rust_translator/expr/call.rs"
+path = "src/rust_translator/expr/call.rs"
 fn = "mc_identifier_call"
 kind = "emitted"
 clause = "20.1.2.24"
@@ -1286,7 +1286,7 @@ note = "value column of a serde_json object (map order = insertion order); Objec
 
 [[anchor]]
 id = "expr.object.entries"
-path = "crates/js2rust/src/rust_translator/expr/call.rs"
+path = "src/rust_translator/expr/call.rs"
 fn = "mc_identifier_call"
 kind = "emitted"
 clause = "20.1.2.5"
@@ -1298,7 +1298,7 @@ note = "[key, value] pairs as 2-element JSON arrays (Vec<Value> so downstream ar
 
 [[anchor]]
 id = "expr.set.has"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "mc_has"
 kind = "emitted"
 clause = "24.2.4.8"
@@ -1310,7 +1310,7 @@ note = "membership on the deduped Vec<String> (contains / iter().any on as_str)"
 
 [[anchor]]
 id = "expr.set.delete"
-path = "crates/js2rust/src/rust_translator/expr/method_call.rs"
+path = "src/rust_translator/expr/method_call.rs"
 fn = "translate_method_call"
 kind = "emitted"
 clause = "24.2.4.4"
