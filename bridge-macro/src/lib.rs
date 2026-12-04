@@ -40,7 +40,7 @@
 //! invoking the macro. The expanded code is:
 //!
 //! ```ignore
-//! pub mod gen { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/<output>/gen.rs")); }
+//! pub mod r#gen { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/<output>/gen.rs" )); }
 //! const _: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/<output>/manifest.json"));
 //! ```
 //!
@@ -280,12 +280,29 @@ pub(crate) fn emit_bridge(manifest_dir: &Path, output_dir: &Path) -> Result<Stri
     // (An inner `#![allow]` inside gen.rs would not work anyway — it is
     // `include!`d, and inner attributes are rejected there.)
     Ok(format!(
-        "pub mod gen {{ include!({gen_path}); }}\n\
+        // `gen` is a reserved keyword in edition 2024. The macro crate itself
+        // is edition 2024, and tokens parsed from macro-generated text carry
+        // that on their span, so a bare `gen` here poisons EVERY consumer
+        // (even edition-2021 ones). `r#gen` is legal in both editions and
+        // names the same identifier (`gen::x` references keep working).
+        "pub mod r#gen {{ include!({gen_path}); }}\n\
          const _: &[u8] = include_bytes!({manifest_path});\n"
     ))
 }
 
-/// `output` dir as a POSIX-style relative path from `manifest_dir`, or
+/// Raw spelling of one path segment, for tokens emitted by this crate:
+/// `r#gen` for the edition-2024 reserved word, the segment verbatim
+/// otherwise (raw is also legal for ordinary names, but the verbatim form
+/// keeps generated code greppable).
+fn raw_ident(seg: &str) -> String {
+    if seg == "gen" {
+        "r#gen".to_string()
+    } else {
+        seg.to_string()
+    }
+}
+
+/// Output `output` dir as a POSIX-style relative path from `manifest_dir`, or
 /// `None` when it is not reachable by `..`-walking (different Windows drive).
 fn relative_posix(manifest_dir: &Path, output_dir: &Path) -> Option<String> {
     let base: Vec<_> = manifest_dir.components().collect();
@@ -454,8 +471,16 @@ fn run_translate_attr(
     let scope_import = match &args.scope {
         // `super::` inside the emitted module = the macro call site, where
         // the user's `gen` module (from bridge! or a hand-written mod) lives.
+        // Every path segment goes through `raw_ident`: `gen` is a reserved
+        // keyword in edition 2024 and macro-crate spans would poison a bare
+        // `gen` even for edition-2021 consumers; the raw spelling names the
+        // same identifier in every edition (`gen::x` references keep
+        // working).
         Some(s) => {
-            format!("#[allow(unused_imports, unused_qualifications)]\n    pub use super::{s}::*;\n")
+            let path = s.split("::").map(raw_ident).collect::<Vec<_>>().join("::");
+            format!(
+                "#[allow(unused_imports, unused_qualifications)]\n    pub use super::{path}::*;\n"
+            )
         }
         None => String::new(),
     };
@@ -652,6 +677,22 @@ mod tests {
         assert!(code.contains(
             "include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/output/manifest.json\"))"
         ));
+    }
+
+    #[test]
+    fn emit_mounts_the_module_with_a_raw_ident() {
+        // `gen` is a reserved keyword in edition 2024, and this crate IS
+        // edition 2024 — a bare `gen` would poison even edition-2021
+        // consumers (the span carries the macro crate's edition).
+        let root = PathBuf::from("/ws/proj");
+        let out = root.join("output");
+        let code = emit_bridge(&root, &out).unwrap();
+        assert!(code.contains("pub mod r#gen"), "got: {code}");
+        assert!(!code.contains("pub mod gen "));
+
+        // scope paths get the same treatment, every segment.
+        assert_eq!(raw_ident("gen"), "r#gen");
+        assert_eq!(raw_ident("types"), "types");
     }
 
     #[test]
