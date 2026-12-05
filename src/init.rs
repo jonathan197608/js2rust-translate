@@ -945,7 +945,12 @@ fn restore_corpus_if_needed(
 
 fn bootstrap(config: &Path, write: bool, force: bool) -> Result<String, String> {
     let base = config.parent().unwrap_or_else(|| Path::new("."));
-    restore_corpus_if_needed(base, "data", false)?;
+    // Bootstrap explores a NOT-yet-configured project — the corpus may well
+    // not exist yet (that is the point of the draft). The fail-closed
+    // presence check is a reconcile-time contract; here an absent corpus
+    // just yields an empty surface. Only the legacy zip restore (if opted
+    // in via the environment's own config, unreachable in bootstrap where
+    // none exists) would extract anything - so bootstrap never restores.
     let surface = collect_surface(base, "data");
     let mut report = String::from("=== js2rust init — bootstrap (no existing config) ===\n");
     report.push_str(&format!(
@@ -1486,8 +1491,10 @@ functions = [
         let err = run(&bad, false, false).unwrap_err();
         assert!(err.contains("bad.toml"), "error must name the file: {err}");
 
-        // Toml whose corpus dir does not exist → empty surface, clean
-        // reconcile report (no panic), stale rows still reported.
+        // Toml whose corpus dir does not exist → fail-closed Err naming
+        // the configured root (2026-12-05: the silent empty-surface
+        // pass-through was replaced by corpus_present_check — a typo'd
+        // root must be loud, and a stray <root>.zip must never restore).
         let empty = dir.join("empty.toml");
         std::fs::write(
             &empty,
@@ -1496,9 +1503,12 @@ functions = [
              { name = \"lonely\", sig = \"() -> bool\" },\n]\n",
         )
         .unwrap();
-        let report = run(&empty, false, false).expect("missing corpus dir is not fatal");
-        assert!(report.contains("0 lib fns"), "{report}");
-        assert!(report.contains("lonely"), "the lone row must be stale");
+        let err =
+            run(&empty, false, false).expect_err("missing corpus dir must be fatal (fail-closed)");
+        assert!(
+            err.contains("no_such_dir") && err.contains("does not exist"),
+            "error must name the configured root: {err}"
+        );
 
         // Writing into a directory that does not exist → Err, no panic.
         let deep = dir.join("no/such/dir/js2rust.toml");
