@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased (js2rust)
+## js2rust 0.5.2 (2026-12-05)
+
+> Companion crates unchanged (jsrt 0.1.1, bridge 0.1.2, bridge-macro 0.19.1):
+> the publish pipeline skips versions already on crates.io, so only the root
+> crate ships. bridge-macro's `js2rust` version constraint follows the root.
 
 ### xtranslate survey
 
@@ -29,6 +33,12 @@
   re-arm the guard.
 - New `build_support::note_codegen_fresh` — shared fingerprint persistence
   for the manual CLI path (corpus + translator hashes, non-panicking).
+- `lexical_abs` preserves leading `..` components: the manual
+  `xtranslate codegen --config js2rust.toml` runs with a relative base dir,
+  and the guard otherwise resolved the vendored tree to a nonexistent path
+  and silently disarmed exactly on the codegen road that is supposed to
+  re-arm it (live-verified: `.translator_fingerprint.json` stayed untouched
+  while the corpus fingerprint refreshed).
 
 ## js2rust 0.5.1 / js2rust-jsrt 0.1.1 / js2rust-bridge 0.1.2 / js2rust-bridge-macro 0.19.1 (2026-12-04)
 

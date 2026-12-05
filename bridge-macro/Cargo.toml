@@ -42,7 +42,7 @@ toml = "0.8"
 # compiles in the USER's crate, which must depend on `js2rust-bridge`
 # (the dedicated runtime crate). version+path: local dev uses the path,
 # cargo publish resolves the crates.io version.
-js2rust = { version = "0.5.1", path = "..", default-features = false }
+js2rust = { version = "0.5.2", path = "..", default-features = false }
 syn = { version = "2", features = ["full"] }
 quote = "1"
 proc-macro2 = "1"
