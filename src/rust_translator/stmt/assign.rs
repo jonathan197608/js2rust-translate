@@ -286,8 +286,14 @@ fn assign_plain(
         // clone differs (`&String` vs `&&str`, N27: `&&str.clone()`
         // yields `&str`, not `String`), so split the arms.
         (Some(VarKind::JsonVec), JsType::VecStr) => {
+            // N27 sibling: a VecStr literal may carry BORROWED members
+            // (`vec!["lit", &var]` — the literal.rs unification borrows
+            // String/OptStr elements standing next to literals).
+            // `s.clone()` on `&&str` yields `&str`, not `String`;
+            // `(*s).to_string()` handles both `&String` and `&&str`
+            // element shapes.
             format!(
-                "({}).iter().map(|s| serde_json::Value::String(s.clone())).collect::<Vec<_>>()",
+                "({}).iter().map(|s| serde_json::Value::String((*s).to_string())).collect::<Vec<_>>()",
                 rhs.code
             )
         }

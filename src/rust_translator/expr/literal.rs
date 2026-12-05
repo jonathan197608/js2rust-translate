@@ -195,7 +195,18 @@ pub(super) fn translate_array_expr(
                     JsType::OptStr if v.borrowed_str => {
                         format!("{}.unwrap_or_default().to_string()", v.code)
                     }
-                    JsType::OptStr => format!("{}.clone().unwrap_or_default()", v.code),
+                    // OptStr next to string literals: borrow the string
+                    // out (`as_deref` → `&str`, `unwrap_or("")` for None)
+                    // so the whole vec unifies as &str — the owned
+                    // `clone().unwrap_or_default()` form produced a
+                    // String member and broke element inference
+                    // (E0308, workbench531 `landlord` / `store_name`
+                    // formula sites). The vec is consumed in the same
+                    // statement (iter/map), so the borrow lives long
+                    // enough by NLL.
+                    JsType::OptStr => {
+                        format!("{}.as_deref().unwrap_or(\"\")", v.code)
+                    }
                     // A JSON element among string elements (`[[a, b], obj]`
                     // or a returned object literal). The whole literal can no
                     // longer be a flat Vec<String>; defer to the dynamic-JSON
