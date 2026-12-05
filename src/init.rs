@@ -917,10 +917,19 @@ fn corpus_root_of(cfg: &crate::config::TranslateConfig) -> String {
     }
 }
 
-/// N50: the corpus may live as `<root>.zip` next to the (gitignored) root
-/// directory — restore it before `collect_surface` enumerates it.
-fn restore_corpus_if_needed(base: &Path, corpus_root: &str) -> Result<(), String> {
-    match crate::corpus_archive::ensure_corpus_dir(&base.join(corpus_root)) {
+/// Corpus preparation before `collect_surface` enumerates it. The legacy N50
+/// zip restore only runs when `[corpus] restore_archive = true`; the default
+/// is the fail-closed presence check (missing/emptied corpus = hard error).
+fn restore_corpus_if_needed(
+    base: &Path,
+    corpus_root: &str,
+    restore_archive: bool,
+) -> Result<(), String> {
+    match crate::corpus_archive::prepare_corpus(
+        &base.join(corpus_root),
+        corpus_root,
+        restore_archive,
+    ) {
         Ok(Some(restored)) => {
             eprintln!(
                 "corpus restore: {} files from {}",
@@ -930,13 +939,13 @@ fn restore_corpus_if_needed(base: &Path, corpus_root: &str) -> Result<(), String
             Ok(())
         }
         Ok(None) => Ok(()),
-        Err(e) => Err(format!("corpus restore: {e}")),
+        Err(e) => Err(format!("corpus prepare: {e}")),
     }
 }
 
 fn bootstrap(config: &Path, write: bool, force: bool) -> Result<String, String> {
     let base = config.parent().unwrap_or_else(|| Path::new("."));
-    restore_corpus_if_needed(base, "data")?;
+    restore_corpus_if_needed(base, "data", false)?;
     let surface = collect_surface(base, "data");
     let mut report = String::from("=== js2rust init — bootstrap (no existing config) ===\n");
     report.push_str(&format!(
@@ -969,7 +978,7 @@ fn bootstrap(config: &Path, write: bool, force: bool) -> Result<String, String> 
 fn reconcile(config: &Path, write: bool) -> Result<String, String> {
     let cfg = crate::config::TranslateConfig::load(config)?;
     let base = config.parent().unwrap_or_else(|| Path::new("."));
-    restore_corpus_if_needed(base, &corpus_root_of(&cfg))?;
+    restore_corpus_if_needed(base, &corpus_root_of(&cfg), cfg.corpus.restore_archive)?;
     let surface = collect_surface(base, &corpus_root_of(&cfg));
     let ctor_names: Vec<String> = cfg
         .route_constructors

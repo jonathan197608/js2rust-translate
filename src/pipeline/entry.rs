@@ -26,9 +26,13 @@ pub fn translate_all_with_base(
     base_dir: &Path,
 ) -> Result<TranslateReport, String> {
     let data_dir = cfg.resolve(base_dir, &cfg.corpus.root);
-    // N50: the corpus lives in the repo as `<root>.zip` (the directory is
-    // local-only since 2026-11-15) — restore it before anything reads it.
-    if let Some(restored) = crate::corpus_archive::ensure_corpus_dir(&data_dir)? {
+    // [corpus] restore_archive defaults to false (fail-closed presence
+    // check); the legacy N50 zip restore only runs when opted in.
+    if let Some(restored) = crate::corpus_archive::prepare_corpus(
+        &data_dir,
+        &cfg.corpus.root,
+        cfg.corpus.restore_archive,
+    )? {
         println!(
             "  corpus restore: {} files / {} bytes from {}",
             restored.files,

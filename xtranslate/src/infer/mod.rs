@@ -202,8 +202,12 @@ pub(crate) fn run_inner(cli: &Cli) -> Result<(), String> {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
     let corpus = cfg.resolve(&base_dir, &cfg.corpus.root);
-    if let Some(restored) = js2rust::corpus_archive::ensure_corpus_dir(&corpus)
-        .map_err(|e| format!("corpus restore: {e}"))?
+    if let Some(restored) = js2rust::corpus_archive::prepare_corpus(
+        &corpus,
+        &cfg.corpus.root,
+        cfg.corpus.restore_archive,
+    )
+    .map_err(|e| format!("corpus prepare: {e}"))?
     {
         println!(
             "corpus restore: {} files from {}",

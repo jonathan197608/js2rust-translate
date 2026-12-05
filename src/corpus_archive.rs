@@ -30,7 +30,62 @@ pub struct CorpusRestore {
     pub bytes: u64,
 }
 
+/// Fail-closed corpus presence check for the direct-corpus layout.
+///
+/// The vendored znpt builds point `[corpus] root` straight at the live
+/// business JS tree (`graph/{js,routes,func}` in the host repo) — no
+/// `data.zip`, no restore. In that layout `ensure_corpus_dir`'s implicit
+/// contract is a hazard: a missing/emptied corpus dir silently passes (the
+/// pipeline fails downstream with a vaguer error), and a stray unrelated
+/// `<root>.zip` next to the config would be treated as the corpus and
+/// extracted. This check closes both: the corpus must exist and hold at
+/// least one `.js` file, anything else is an `Err` naming the configured
+/// root.
+///
+/// Selection lives at the call sites via `[corpus] restore_archive`
+/// (default `false`): false → this check, true → the legacy `ensure_corpus_dir`.
+pub fn corpus_present_check(corpus_root: &Path, configured_root: &str) -> Result<(), String> {
+    if corpus_has_js(corpus_root) {
+        return Ok(());
+    }
+    if !corpus_root.is_dir() {
+        return Err(format!(
+            "corpus root `{configured_root}` (resolved: {}) does not exist — \
+check the [corpus] root setting in js2rust.toml",
+            corpus_root.display()
+        ));
+    }
+    Err(format!(
+        "corpus root `{configured_root}` (resolved: {}) holds no .js file — \
+an emptied or misconfigured corpus cannot be translated. Check the \
+[corpus] root setting, or the corpus directory contents",
+        corpus_root.display()
+    ))
+}
+
+/// Dispatch on `[corpus] restore_archive` for all corpus-reading entry points
+/// (pipeline entry, init surface scan, xtranslate infer, xtranslate survey).
+///
+/// - `false` (default): fail-closed presence check — hard error on a missing
+///   or emptied corpus, no zip is ever touched.
+/// - `true`: legacy N50 restore from the sibling `<root>.zip`.
+pub fn prepare_corpus(
+    data_dir: &Path,
+    configured_root: &str,
+    restore_archive: bool,
+) -> Result<Option<CorpusRestore>, String> {
+    if restore_archive {
+        return ensure_corpus_dir(data_dir);
+    }
+    corpus_present_check(data_dir, configured_root)?;
+    Ok(None)
+}
+
 /// Restore `data_dir` from `<dir_name>.zip` when it holds no `.js` file.
+///
+/// Legacy N50 layout (corpus shipped as `<root>.zip`, directory local-only).
+/// Opt-in since the direct-corpus switch: call sites only reach this when
+/// `[corpus] restore_archive = true`.
 ///
 /// `Ok(None)` means "nothing to do": either the corpus is already populated,
 /// or no sibling archive exists (the pipeline then fails downstream exactly
@@ -266,6 +321,75 @@ fn validate_target(name: &str, target: &Path, parent: &Path, dir_name: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn present_check_accepts_a_live_corpus() {
+        let root = temp_root("present_ok");
+        std::fs::create_dir_all(root.join("graph/js")).expect("mk");
+        std::fs::write(root.join("graph/js/a.js"), b"// live\n").expect("js");
+        corpus_present_check(&root.join("graph"), "graph").expect("live corpus passes");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn present_check_rejects_a_missing_root_with_the_configured_name() {
+        let root = temp_root("present_missing");
+        let err = corpus_present_check(&root.join("nope"), "../../graph")
+            .expect_err("missing root must fail");
+        assert!(
+            err.contains("../../graph") && err.contains("does not exist"),
+            "error must name the configured root: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn present_check_rejects_an_emptied_root() {
+        let root = temp_root("present_empty");
+        std::fs::create_dir_all(root.join("graph/routes")).expect("mk");
+        std::fs::write(root.join("graph/notes.txt"), b"not js").expect("txt");
+        let err = corpus_present_check(&root.join("graph"), "graph").expect_err("empty must fail");
+        assert!(
+            err.contains("holds no .js file"),
+            "error must state the actual problem: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_dispatches_on_the_flag() {
+        let root = temp_root("prepare");
+        // false + live corpus → Ok(None), zip never consulted.
+        std::fs::create_dir_all(root.join("data/js")).expect("mk");
+        std::fs::write(root.join("data/js/a.js"), b"// live\n").expect("js");
+        assert!(
+            prepare_corpus(&root.join("data"), "data", false)
+                .expect("live passes")
+                .is_none()
+        );
+        // false + missing corpus → the fail-closed error even though a zip
+        // exists next to it (presence check must win, no extraction).
+        let zip = build_zip(&[(
+            "data/js/a.js",
+            0,
+            b"let a = 1;\n".to_vec(),
+            11,
+            crc32(b"let a = 1;\n"),
+        )]);
+        std::fs::write(root.join("elsewhere.zip"), &zip).expect("stray zip");
+        let err = prepare_corpus(&root.join("elsewhere"), "elsewhere", false)
+            .expect_err("must fail closed");
+        assert!(err.contains("does not exist"), "{err}");
+        // true + empty dir + sibling zip → legacy restore fires.
+        std::fs::write(root.join("legacy.zip"), &zip).expect("legacy zip");
+        assert!(
+            prepare_corpus(&root.join("legacy"), "legacy", true)
+                .expect("restore")
+                .is_some()
+        );
+        assert!(root.join("legacy/data/js/a.js").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// Build a classic-layout zip from raw parts (stored entries only; the
     /// deflate fixture below reuses this builder with pre-compressed data).

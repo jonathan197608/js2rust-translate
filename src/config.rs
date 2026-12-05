@@ -112,6 +112,15 @@ pub struct CorpusConfig {
     /// `SyncPub`); only names breaking that convention are spelled.
     #[serde(default)]
     pub alias_overrides: std::collections::BTreeMap<String, String>,
+    /// Legacy N50 opt-in: restore the corpus dir from the sibling
+    /// `<root>.zip` when it holds no `.js` file. The default `false` runs
+    /// the fail-closed presence check instead (`corpus_present_check`): a
+    /// missing/emptied corpus is a hard error naming the configured root,
+    /// and a stray `<root>.zip` is never silently extracted. Only projects
+    /// still shipping the corpus as a zip (the pre-direct-corpus layout)
+    /// set this to `true`.
+    #[serde(default)]
+    pub restore_archive: bool,
 }
 
 /// One `[[corpus.aliases]]` entry: an import module name → its file.
@@ -1283,6 +1292,7 @@ impl Default for CorpusConfig {
             other_prefix: "Js".to_string(),
             lib_files: Vec::new(),
             alias_overrides: Default::default(),
+            restore_archive: false,
         }
     }
 }

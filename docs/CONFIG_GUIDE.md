@@ -60,6 +60,7 @@ AIGC:
 | `translate_dirs` | string\[\] | `["func", "routes"]` | 参与翻译的子目录。别名 `subdirs` 仍被接受（向后兼容） |
 | `func_kind` | string | `"Func"` | 哪个 `kind` 名表示「隐式入口函数」型（其余为路由型）。与 `[[corpus.kinds]] kind` 大小写不敏感匹配 |
 | `other_prefix` | string | `"Js"` | 不属于任何 kind 的路径所用的结构体名前缀 |
+| `restore_archive` | bool | `false` | 语料准备模式：`false` = fail-closed 存在性检查（目录缺失/无 `.js` 硬报错，永不碰 zip）；`true` = 旧 N50 自动恢复（见下） |
 
 ### `[[corpus.kinds]]` — 目录 → 种类
 
@@ -89,18 +90,23 @@ lib_files = ["js/async.js", "js/ai.js", ...]
 
 **迁移指南**：换项目时改 `root` 与 `translate_dirs`，按新项目的目录结构重写 `kinds`，把 JS 共享库文件写进 `lib_files`（别名自动推导，个别不符的进 `alias_overrides`）。
 
-### 语料归档与自动恢复（N50，2026-11-15）
+### 语料准备模式与归档自动恢复（N50，2026-11-15；2026-12-05 起默认关闭）
 
-语料根目录可以整体打包为 `<root>.zip`（如 `data.zip`）随仓库分发，目录本身保持
-本地化（gitignore）。`codegen` / `survey` / `init` 在读取语料前都会调用
-`corpus_archive::ensure_corpus_dir`：
+**默认（`restore_archive = false`）：fail-closed 存在性检查。** 所有读语料的入口
+（`codegen` / `survey` / `init` / `infer`）在读取前确认语料根存在且含至少一个
+`.js` 文件，否则**硬报错**并指出配置的 `root` 值。适用于直接指向项目内语料目录
+的布局（推荐：`root` 指向仓库里真实跟踪的 JS 目录，clone 即有，无同步问题）。
+
+**旧 N50 布局（`restore_archive = true` 显式开启）**：语料根目录整体打包为
+`<root>.zip`（如 `data.zip`）随仓库分发，目录本身本地化（gitignore）：
 
 - 语料根目录存在且含任一 `.js` 文件 → **零开销 no-op**（绝不触碰现有语料）；
 - 目录缺失或没有 `.js` 文件，且存在同级 `<root>.zip` → 自动解压恢复（stdout 提示
   `corpus restore: N files ...`），恢复内容与构建消费的磁盘文件逐字节一致；
-- 两者皆无 → 维持原行为（下游报缺语料错误）。
+- 目录缺失或没有 `.js` 文件，且无 zip → 硬报错（历史版本是静默穿过，2026-12-05
+  一致收敛到 fail-closed）。
 
-解压器为仓库内纯 Rust 实现（`crates/js2rust/src/corpus_archive.rs`）：支持
+解压器为仓库内纯 Rust 实现（`src/corpus_archive.rs`）：支持
 stored / deflate 两种条目（deflate 走 `miniz_oxide`，依赖树本就有）、逐条目
 CRC-32 校验、拒绝 `..` 穿越 / 绝对路径 / 盘符、不支持 ZIP64（明确报错）。zip
 内条目带 `<root>/` 前缀（如 `data/js/x.js`）时解压到语料根的**父目录**，裸路径
