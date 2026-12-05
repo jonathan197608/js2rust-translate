@@ -176,6 +176,15 @@ pub(super) fn translate_array_expr(
                     .ok_or_else(|| unsupported("array_element_form", ctx, expr))?;
                 let v = translate_expr(e, ctx, scope)?;
                 let owned = match v.ty {
+                    // A String-typed element next to string LITERALS must
+                    // borrow: `vec!["order", "form_type", form_type]`
+                    // otherwise mixes `&'static str` with `String` and fails
+                    // to infer (E0308 on the literal siblings). A literal-
+                    // source Str (`\"text\"` code) stays verbatim; anything
+                    // else borrows to `&str` so every member unifies.
+                    JsType::Str if !v.code.starts_with('"') => {
+                        format!("&{}", v.code)
+                    }
                     JsType::Str => v.code,
                     // OptStr element: `unwrap_or_default` gives "" for None.
                     // Clone first — the source local usually outlives the

@@ -246,7 +246,13 @@ pub(in crate::rust_translator::expr) fn json_search_await_fallback(
     let js_param = single_arrow_param(arrow, method)?;
     let mut pred_scope = scope.clone();
     pred_scope.push();
-    pred_scope.declare(&js_param, VarKind::CardJson);
+    // The loop below iterates `.cloned()` (await inside the predicate needs
+    // an owned binding — the future cannot borrow the iterator's `&Value`
+    // across the await), so the predicate param is an OWNED Value. Declare
+    // CardJsonOwned: chain_card_json then emits the real `g(&t, ..)` borrow
+    // on member reads (a CardJson declaration here emitted the borrowed-root
+    // form `g(t, ..)` — E0308, the iterator yields owned Values).
+    pred_scope.declare(&js_param, VarKind::CardJsonOwned);
     let param = ctx.rust_name(&js_param);
     let (pred, _) = translate_arrow_block(arrow, method, ctx, &mut pred_scope)?;
     let pred_code = pred_bool_allow_await(&pred, method, ctx, arrow.span)?;

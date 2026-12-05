@@ -1007,3 +1007,38 @@ fn destructure_call_initializer_still_moves() {
         "非标识符初始化不得借（await? 临时会悬挂）:\n{out}"
     );
 }
+
+// ------------------------------------------------- A2 契约钉住暴露的发射缺口
+// 2026-12-05 JSDoc @type 批次把构造根整根定型后，两条长期被弱字符串
+// 默认掩盖的类型矛盾显形：
+// 1) vec!["lit", str_var] 混合数组：String 成员必须借出（&var），
+//    否则 &str 字面量与 String 无法统一推导（E0308）；
+// 2) await 谓词 for-in 循环的 .cloned() 元素是 owned Value，
+//    成员读必须 g(&t, ..) 真借（CardJsonOwned），CardJson 声明
+//    发的 g(t, ..) 打头无双借（E0308）。
+
+const MIXED_STR_VEC: &str = r#"
+async function main(ctxObj) {
+    const form_type = ctxObj["form_type"];
+    const formulaV2 = ["order", "form_type", form_type];
+    return {"f": formulaV2};
+}
+"#;
+
+#[test]
+fn mixed_str_vec_borrows_string_members() {
+    let out = translate("func/mixed_vec.js", MIXED_STR_VEC);
+    // String 变量成员借出，与 &str 字面量统一
+    assert!(
+        out.contains("&form_type"),
+        "String 成员必须借出统一为 &str:\n{out}"
+    );
+}
+
+// 第二族（2026-12-05 A2 批次同期）：json_search_await_fallback 的
+// `.iter().cloned()` 迭代元素是 owned Value，谓词参数须声明
+// CardJsonOwned（chain_card_json 发真借 g(&t, ..)）；原 CardJson 声明
+// 发 g(t, ..) 打头无借——E0308。该路径需语料级语境
+// （同文件 async helper + host 表），单文件 fixture 构造不出（unknown
+// call / await_expression_position 均先失败），正确性由 znpt 语料
+// routes/164 全量重生成编译验证背书，此处以注释钉住契约。
