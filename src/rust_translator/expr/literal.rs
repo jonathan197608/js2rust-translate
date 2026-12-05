@@ -159,7 +159,26 @@ pub(super) fn translate_array_expr(
         ));
     }
 
-    // Dynamic elements: each must coerce to an owned String.
+    // Dynamic elements. Two unification strategies, decided by whether the
+    // literal carries any string-literal member (`"lit", var}` mixes
+    // `&'static str` with `String` unless the variable side borrows):
+    //
+    // - HAS a literal member: every Str/OptStr member borrows to `&str`
+    //   (Str: `&var`; OptStr: `var.as_deref().unwrap_or("")`) so the vec
+    //   infers as Vec<&str>. The vec is consumed in the same statement
+    //   (iter/map/push), so NLL keeps the borrows alive.
+    // - NO literal member (all-variable `[a, b]` / `[format!(..), x]`):
+    //   members stay OWNED (String) — pre-existing behaviour; borrowing
+    //   here would break the `Vec<String>` sinks (`extend`, typed locals,
+    //   `collect::<Vec<String>>`) and put dangling borrows on owned
+    //   temporaries (`&format!(..)` → `&String` that dies at the `;`).
+    let has_str_literal_member = arr.elements.iter().any(|el| match el.as_expression() {
+        Some(e) => match translate_expr(e, ctx, scope) {
+            Ok(v) => matches!(v.ty, JsType::Str) && v.code.starts_with('"'),
+            Err(_) => false,
+        },
+        None => false,
+    });
     let mut items: Vec<String> = Vec::with_capacity(arr.elements.len());
     for el in arr.elements.iter() {
         match el {
@@ -176,13 +195,11 @@ pub(super) fn translate_array_expr(
                     .ok_or_else(|| unsupported("array_element_form", ctx, expr))?;
                 let v = translate_expr(e, ctx, scope)?;
                 let owned = match v.ty {
-                    // A String-typed element next to string LITERALS must
-                    // borrow: `vec!["order", "form_type", form_type]`
-                    // otherwise mixes `&'static str` with `String` and fails
-                    // to infer (E0308 on the literal siblings). A literal-
-                    // source Str (`\"text\"` code) stays verbatim; anything
-                    // else borrows to `&str` so every member unifies.
-                    JsType::Str if !v.code.starts_with('"') => {
+                    // Str next to string literals borrows: `vec!["order",
+                    // "form_type", form_type]` unifies as Vec<&str>. An
+                    // all-variable vec keeps Str owned (see the strategy
+                    // note above).
+                    JsType::Str if has_str_literal_member && !v.code.starts_with('"') => {
                         format!("&{}", v.code)
                     }
                     JsType::Str => v.code,
@@ -195,18 +212,15 @@ pub(super) fn translate_array_expr(
                     JsType::OptStr if v.borrowed_str => {
                         format!("{}.unwrap_or_default().to_string()", v.code)
                     }
-                    // OptStr next to string literals: borrow the string
-                    // out (`as_deref` → `&str`, `unwrap_or("")` for None)
-                    // so the whole vec unifies as &str — the owned
-                    // `clone().unwrap_or_default()` form produced a
-                    // String member and broke element inference
-                    // (E0308, workbench531 `landlord` / `store_name`
-                    // formula sites). The vec is consumed in the same
-                    // statement (iter/map), so the borrow lives long
-                    // enough by NLL.
-                    JsType::OptStr => {
+                    // OptStr next to string literals: borrow the string out
+                    // (`as_deref` → `&str`, `unwrap_or("")` for None) so the
+                    // vec unifies as Vec<&str> (workbench531 landlord /
+                    // store_name formula sites). The all-variable vec keeps
+                    // the owned clone form.
+                    JsType::OptStr if has_str_literal_member => {
                         format!("{}.as_deref().unwrap_or(\"\")", v.code)
                     }
+                    JsType::OptStr => format!("{}.clone().unwrap_or_default()", v.code),
                     // A JSON element among string elements (`[[a, b], obj]`
                     // or a returned object literal). The whole literal can no
                     // longer be a flat Vec<String>; defer to the dynamic-JSON
