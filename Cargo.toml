@@ -1,6 +1,6 @@
 [package]
 name = "js2rust"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 rust-version = "1.96"
 description = "Build-time JavaScript to Rust translator: parses a JS corpus, type-checks GraphQL projections, and generates compilable Rust handler code plus a compile-time bridge macro crate (js2rust-bridge-macro)."

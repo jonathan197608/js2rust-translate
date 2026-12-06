@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "js2rust"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "js2rust-bridge",
  "miniz_oxide",

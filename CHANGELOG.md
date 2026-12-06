@@ -1,5 +1,54 @@
 # Changelog
 
+## js2rust 0.5.3 (2026-12-06)
+
+> Companion crates unchanged (jsrt 0.1.1, bridge 0.1.2, bridge-macro 0.19.1).
+> bridge-macro's `js2rust` constraint stays `^0.5.2`, which 0.5.3 satisfies, so
+> only the root crate ships.
+
+### corpus / init (fail-closed)
+
+- **Corpus presence is fail-closed; zip restore becomes opt-in.**
+  `prepare_corpus` dispatches on `[corpus] restore_archive` (default `false`)
+  and is wired into all four corpus-reading entry points (pipeline entry,
+  `init`, `xtranslate infer`, `xtranslate survey`). `false` runs
+  `corpus_present_check`: the configured root must exist and hold at least one
+  `.js` file, otherwise a hard error naming the root — no `.zip` is ever
+  touched. `true` keeps the legacy N50 restore from the sibling `<root>.zip`.
+  The direct-layout corpus (`root = "../../graph"`) previously failed
+  downstream with a vaguer error when the tree was missing or emptied, and a
+  stray unrelated `<root>.zip` next to the config would be silently extracted
+  as the corpus. Pinned by three presence states plus a dispatch test (flag
+  `false` wins over an existing stray zip; flag `true` restores).
+  `CONFIG_GUIDE` documents both modes and rewrites N50 as the opt-in path.
+- `init`: bootstrap skips the presence check. Bootstrap explores a
+  not-yet-configured project where an absent corpus is the normal starting
+  point; applying the reconcile-time check there fired the corpus error before
+  the write was attempted and broke the "write failure must surface" path.
+
+### emit (mixed str vec / closure shapes)
+
+- **Mixed str vec borrows only next to string literals** (`expr/literal.rs`).
+  When the array carries at least one string-literal member, a `Str`-typed
+  non-literal member borrows (`&var`) and an `OptStr` member borrows via
+  `as_deref().unwrap_or("")`, so `vec!["order", "form_type", form_type]`
+  unifies as `Vec<&str>` instead of mixing `&'static str` with `String`
+  (E0308). An all-variable vec (`[a, b]`, `[format!(..), x]`) keeps members
+  owned, because borrowing there breaks the `Vec<String>` sinks (`extend`,
+  typed locals, `collect`) and leaves borrows on temporaries. The vec is
+  consumed in the same statement, so NLL keeps the borrows alive. Pinned by
+  `mixed_str_vec_borrows_string_members`.
+- `stmt/assign.rs`: the `VecStr` → `JsonVec` sink now maps elements with
+  `(*s).to_string()`, which handles `&String` and `&&str` alike once members
+  unify as `&str` (the StrArr N27 precedent).
+- `expr/array_ops/search.rs`: an await-in-predicate loop iterates owned
+  `Value`s, so the predicate parameter is declared `CardJsonOwned` and
+  `chain_card_json` emits the real `g(&t, ..)` borrow — the `CardJson` form
+  emitted `g(t, ..)` and failed with E0308 at `routes/164` `dismantleTasks`
+  (`.some(t => isAuditFailed(t.resp))`). Needs full corpus context, so the
+  contract is documentation-verified plus a full znpt regen compile rather
+  than a single-file fixture.
+
 ## js2rust 0.5.2 (2026-12-05)
 
 > Companion crates unchanged (jsrt 0.1.1, bridge 0.1.2, bridge-macro 0.19.1):
