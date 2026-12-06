@@ -1,5 +1,20 @@
 # Changelog
 
+## js2rust 0.5.4 (2026-12-06)
+
+> Companion crates unchanged (jsrt 0.1.1, bridge 0.1.2, bridge-macro 0.19.1).
+> **0.5.3 is yanked**: its published source carried a customer project name in
+> two comments, which this release removes. Nothing else changes.
+
+### desensitization
+
+- Two source comments named a customer project: `src/corpus_archive.rs`
+  (the direct-corpus layout note) and `src/rust_translator/regression_tests.rs`
+  (the `CardJsonOwned` contract note). Both now say "vendored corpus" /
+  "内网语料". The repo's CI `desensitization scan` had been red since the
+  0.5.3 corpus commit for exactly these two lines; it is green again.
+- No functional change: comments only, `cargo test --workspace` still 444.
+
 ## js2rust 0.5.3 (2026-12-06)
 
 > Companion crates unchanged (jsrt 0.1.1, bridge 0.1.2, bridge-macro 0.19.1).
