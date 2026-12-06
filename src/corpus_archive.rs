@@ -32,7 +32,7 @@ pub struct CorpusRestore {
 
 /// Fail-closed corpus presence check for the direct-corpus layout.
 ///
-/// The vendored znpt builds point `[corpus] root` straight at the live
+/// The vendored corpus builds point `[corpus] root` straight at the live
 /// business JS tree (`graph/{js,routes,func}` in the host repo) — no
 /// `data.zip`, no restore. In that layout `ensure_corpus_dir`'s implicit
 /// contract is a hazard: a missing/emptied corpus dir silently passes (the

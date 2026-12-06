@@ -1040,5 +1040,5 @@ fn mixed_str_vec_borrows_string_members() {
 // CardJsonOwned（chain_card_json 发真借 g(&t, ..)）；原 CardJson 声明
 // 发 g(t, ..) 打头无借——E0308。该路径需语料级语境
 // （同文件 async helper + host 表），单文件 fixture 构造不出（unknown
-// call / await_expression_position 均先失败），正确性由 znpt 语料
+// call / await_expression_position 均先失败），正确性由内网语料
 // routes/164 全量重生成编译验证背书，此处以注释钉住契约。
