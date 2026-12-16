@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "js2rust"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "js2rust-bridge",
  "miniz_oxide",
@@ -479,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "js2rust-jsrt"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "regex",
  "serde_json",

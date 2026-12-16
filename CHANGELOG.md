@@ -1,5 +1,40 @@
 # Changelog
 
+## js2rust 0.5.5 (2026-12-16)
+
+> Companion crates: js2rust-jsrt 0.1.2 ships (the depth-1 `flat`); bridge
+> 0.1.2 and bridge-macro 0.19.1 are unchanged; bridge-macro's `js2rust`
+> constraint stays `^0.5.2`, which 0.5.5 satisfies.
+
+### vendor sync: boundary machinery + static-value retirement
+
+Ports the vendoring host's accumulated translator wave (batches P0..S3):
+
+- **Boundary machinery**: `boundary_sig` mechanizes the S/M/T/X judgment
+  (Value never escapes) and `boundary_emit` ships the struct definitions;
+  the call-site census feeds typed payload consumption; generic transport
+  sigs (`<P, R>`) bind per-site evidence — wire forwarders infer per
+  site, no unification, no canon merge.
+- **Static-value retirement on facts**: nine host sigs retire; obj-shaped
+  rets keep their struct name; JSDoc `@returns` fields complete the stub
+  structs (D-11); the staged transport render is pure, so no-drift builds
+  stop rewriting (S3a).
+- **Param naming (D-12)**: params with complete field evidence take their
+  struct name; evidence wins, a single bottom member keeps the param
+  dynamic, and class names never broadcast (no reverse name borrowing).
+- **First param-struct ABI row (S3d)**: call sites marshal the struct, the
+  signature stays Value-free, the body hydrates via `to_value`.
+- **jsrt**: depth-1 `Array.prototype.flat` (ES 23.1.3.13, lenient
+  non-array receivers collapse to the empty array).
+
+Corpus-recon tests now take the typing artifact path from the
+`JS2RUST_TYPING_ARTIFACT` env var (the public tree carries no corpus);
+the corpus-coupled integration tests stay in the vendoring host repo.
+The desensitization scan stays green.
+
+Gates: cargo fmt --all --check; clippy --workspace --all-targets -D warnings;
+cargo test --workspace (487 passed).
+
 ## js2rust 0.5.4 (2026-12-06)
 
 > Companion crates unchanged (jsrt 0.1.1, bridge 0.1.2, bridge-macro 0.19.1).
