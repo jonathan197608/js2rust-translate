@@ -474,6 +474,37 @@ pub(super) fn translate_object_expr(
     scope: &Scope,
     expr: &Expression,
 ) -> Result<JsValue, TranslateError> {
+    // P3-3a (B-plan): inside a lib fn whose declared return is a boundary
+    // struct, an object literal emits the STRUCT LITERAL directly — every
+    // property value translated ONCE into its declared field type (the
+    // `field_typed_expr` extraction primitive over the value's own JsValue,
+    // or a nested pass-through). No `o([..])` Value, no boundary re-parse.
+    // Guards: spread/computed keys and shorthand cannot guarantee the
+    // declared shape statically — they fall through to the Value path (the
+    // `lib_return_expr` fallback arm then assembles from the Value, same
+    // typed-extraction primitive).
+    if let Some(fields) = ctx_active_ret_struct_fields(ctx) {
+        let all_plain = obj
+            .properties
+            .iter()
+            .all(|p| matches!(p, ObjectPropertyKind::ObjectProperty(_)));
+        // Shorthand `{a}` has no value expression to lift — exclude here
+        // (try_struct_literal would find the key but no prop.value binding).
+        let all_static_keys = obj.properties.iter().all(|p| match p {
+            ObjectPropertyKind::ObjectProperty(prop) => {
+                matches!(
+                    prop.key,
+                    PropertyKey::StaticIdentifier(_) | PropertyKey::StringLiteral(_)
+                ) && !prop.shorthand
+            }
+            ObjectPropertyKind::SpreadProperty(_) => false,
+        });
+        if all_plain && all_static_keys {
+            if let Some(v) = try_struct_literal(obj, &fields, ctx, scope)? {
+                return Ok(v);
+            }
+        }
+    }
     // Empty object: `{}` -> o([])
     if obj.properties.is_empty() {
         return Ok(JsValue::new("o([])", JsType::Json));
@@ -710,4 +741,130 @@ pub(super) fn object_literal_value(
         }
     };
     Ok(val_code)
+}
+
+/// P3-3a: the ACTIVE boundary-return field table, if this ctx translates
+/// a lib fn whose declared return is a boundary struct.
+pub(super) fn ctx_active_ret_struct_fields(
+    ctx: &RouteCtx,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    let ret = ctx.lib_ret.borrow();
+    match ret.as_ref()? {
+        crate::rust_translator::env::LibRetKind::Struct { .. } => {
+            ctx.lib_ret_struct_fields.borrow().clone()
+        }
+        _ => None,
+    }
+}
+
+/// P3-3a: emit the object literal AS the declared boundary struct literal.
+/// Every property value translates into its field's declared type via the
+/// shared typed-extraction primitive; a property whose key is absent from
+/// the field table, or whose value needs a shape the primitive does not
+/// carry, returns  (the caller falls back to the Value path).
+fn try_struct_literal(
+    obj: &ObjectExpression<'_>,
+    fields: &std::collections::BTreeMap<String, String>,
+    ctx: &RouteCtx,
+    scope: &Scope,
+) -> Result<Option<JsValue>, TranslateError> {
+    let struct_name = match ctx.lib_ret.borrow().as_ref() {
+        Some(crate::rust_translator::env::LibRetKind::Struct { name }) => name.clone(),
+        _ => return Ok(None),
+    };
+    let mut parts: Vec<String> = Vec::with_capacity(fields.len());
+    // Every declared field must be present in the literal (a missing field
+    // has no JS-side source to read; the declared struct has no default).
+    // The literal must also carry NO extra keys (an undeclared key would be
+    // silently dropped by a struct literal — reject instead).
+    for p in &obj.properties {
+        let Some(prop) = p.as_property() else {
+            return Ok(None);
+        };
+        let k = match &prop.key {
+            PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
+            PropertyKey::StringLiteral(s) => Some(s.value.to_string()),
+            _ => None,
+        };
+        if !fields.contains_key(k.as_deref().unwrap_or("\0")) {
+            return Ok(None);
+        }
+    }
+    'outer: for (key, field_ty) in fields {
+        let (ident, _) = crate::boundary_emit::field_ident(key);
+        if ident.is_empty() {
+            return Ok(None);
+        }
+        for p in &obj.properties {
+            let Some(prop) = p.as_property() else {
+                continue;
+            };
+            let k = match &prop.key {
+                PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
+                PropertyKey::StringLiteral(s) => Some(s.value.to_string()),
+                _ => None,
+            };
+            if k.as_deref() != Some(key.as_str()) {
+                continue;
+            }
+            // The property value: translate ONCE, then lift into the field
+            // type (typed direct; Value-domain leaves fall back to None ->
+            // the caller's Value path).
+            let v = super::translate_expr(&prop.value, ctx, scope)?;
+            if let Some(lifted) = lift_to_field_ty(&v, field_ty)? {
+                parts.push(format!("{ident}: {lifted}"));
+                continue 'outer;
+            }
+            return Ok(None);
+        }
+        // A declared field with no literal property: not derivable here.
+        return Ok(None);
+    }
+    let code = format!(
+        "{struct_name} {{\n        {}\n    }}",
+        parts.join(",\n        ")
+    );
+    Ok(Some(JsValue::new(code, JsType::Struct)))
+}
+
+/// Lift one translated JsValue into the declared field type.
+fn lift_to_field_ty(v: &JsValue, field_ty: &str) -> Result<Option<String>, TranslateError> {
+    use crate::boundary_sig::{ScalarKind, Shape};
+    let shape = Shape::parse(field_ty);
+    // The value's Rust expression must produce the declared type: accept
+    // when the JsType matches the shape's scalar kind, else None.
+    let ok = match (&shape, &v.ty) {
+        (Shape::Scalar(ScalarKind::Str), JsType::Str) => Some(v.code.clone()),
+        (Shape::Scalar(ScalarKind::Str), JsType::OptStr) => {
+            Some(format!("{}.unwrap_or_default()", v.code))
+        }
+        (Shape::Scalar(ScalarKind::I64), JsType::Num) => Some(v.code.clone()),
+        (Shape::Scalar(ScalarKind::I64), JsType::OptNum) => {
+            Some(format!("{}.unwrap_or(0)", v.code))
+        }
+        (Shape::Scalar(ScalarKind::F64), JsType::Float) => Some(v.code.clone()),
+        (Shape::Scalar(ScalarKind::Bool), JsType::Bool) => Some(v.code.clone()),
+        (Shape::Opt(inner), JsType::OptStr)
+            if matches!(**inner, Shape::Scalar(ScalarKind::Str)) =>
+        {
+            Some(v.code.clone())
+        }
+        (Shape::Opt(inner), JsType::Str) if matches!(**inner, Shape::Scalar(ScalarKind::Str)) => {
+            Some(format!("Some({})", v.code))
+        }
+        (Shape::Opt(inner), JsType::OptNum)
+            if matches!(**inner, Shape::Scalar(ScalarKind::I64)) =>
+        {
+            Some(v.code.clone())
+        }
+        (Shape::Opt(inner), JsType::Num) if matches!(**inner, Shape::Scalar(ScalarKind::I64)) => {
+            Some(format!("Some({})", v.code))
+        }
+        // Value-domain leaves: the shared extraction primitive from the
+        // value's json rendering.
+        _ => {
+            return Ok(None);
+        }
+    };
+    Ok(ok)
 }

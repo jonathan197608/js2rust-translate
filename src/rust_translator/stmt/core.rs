@@ -212,7 +212,10 @@ pub(super) fn translate_stmt_inner(
     fields_literal: &Option<String>,
 ) -> Result<String, TranslateError> {
     match stmt {
-        Statement::EmptyStatement(_) => Ok(String::new()),
+        Statement::EmptyStatement(_) => {
+            crate::rule_hits::hit("S8");
+            Ok(String::new())
+        }
 
         Statement::VariableDeclaration(decl) => {
             // A `const/let name = (...) => {...}` local function is HOISTED
@@ -230,6 +233,7 @@ pub(super) fn translate_stmt_inner(
             if hoisted_arrow {
                 return Ok(String::new());
             }
+            crate::rule_hits::hit("S1");
             let out = translate_var_decl(decl, ctx, scope, fields_literal)?;
             // Batch3.5 alias write-through: the scope is live here — register
             // a confirmed write-alias's concrete write-back (source kind +
@@ -238,9 +242,15 @@ pub(super) fn translate_stmt_inner(
             Ok(out)
         }
 
-        Statement::ReturnStatement(ret) => translate_return_stmt(ret, ctx, scope),
+        Statement::ReturnStatement(ret) => {
+            crate::rule_hits::hit("S7");
+            translate_return_stmt(ret, ctx, scope)
+        }
 
-        Statement::IfStatement(if_stmt) => translate_if(if_stmt, ctx, scope, fields_literal, true),
+        Statement::IfStatement(if_stmt) => {
+            crate::rule_hits::hit("S3");
+            translate_if(if_stmt, ctx, scope, fields_literal, true)
+        }
 
         Statement::ExpressionStatement(expr_stmt) => {
             translate_expr_stmt(&expr_stmt.expression, ctx, scope, fields_literal)
@@ -263,15 +273,30 @@ pub(super) fn translate_stmt_inner(
             Ok(out)
         }
 
-        Statement::ThrowStatement(ts) => translate_throw(ts, ctx, scope),
+        Statement::ThrowStatement(ts) => {
+            crate::rule_hits::hit("S6");
+            translate_throw(ts, ctx, scope)
+        }
 
-        Statement::TryStatement(ts) => translate_try(ts, ctx, scope, fields_literal),
+        Statement::TryStatement(ts) => {
+            crate::rule_hits::hit("S5");
+            translate_try(ts, ctx, scope, fields_literal)
+        }
 
-        Statement::WhileStatement(w) => translate_while(w, ctx, scope, fields_literal),
+        Statement::WhileStatement(w) => {
+            crate::rule_hits::hit("S3");
+            translate_while(w, ctx, scope, fields_literal)
+        }
 
-        Statement::ForStatement(f) => translate_for_stmt(f, ctx, scope, fields_literal),
+        Statement::ForStatement(f) => {
+            crate::rule_hits::hit("S3");
+            translate_for_stmt(f, ctx, scope, fields_literal)
+        }
 
-        Statement::DoWhileStatement(dw) => translate_do_while_stmt(dw, ctx, scope, fields_literal),
+        Statement::DoWhileStatement(dw) => {
+            crate::rule_hits::hit("S3");
+            translate_do_while_stmt(dw, ctx, scope, fields_literal)
+        }
 
         // L6: `break;` binds to the innermost enclosing breakable construct
         // (switch-case breaks never reach here — translate_switch skips
@@ -289,14 +314,19 @@ pub(super) fn translate_stmt_inner(
         Statement::ContinueStatement(cont) => translate_continue_stmt(cont, ctx),
 
         Statement::ForOfStatement(for_of) => {
+            crate::rule_hits::hit("S3");
             translate_for_of_stmt(for_of, ctx, scope, fields_literal)
         }
 
         Statement::ForInStatement(for_in) => {
+            crate::rule_hits::hit("S3");
             translate_for_in_stmt(for_in, ctx, scope, fields_literal)
         }
 
-        Statement::SwitchStatement(sw) => translate_switch(sw, ctx, scope, fields_literal),
+        Statement::SwitchStatement(sw) => {
+            crate::rule_hits::hit("S4");
+            translate_switch(sw, ctx, scope, fields_literal)
+        }
 
         // Nested function declarations are HOISTED out of the body (see
         // `rust_translator::nested_fn`): the enclosing fn's translation
@@ -311,6 +341,7 @@ pub(super) fn translate_stmt_inner(
         // js_label); labeled `continue`/`break` resolve against it. A label
         // on a non-loop statement stays fail-closed.
         Statement::LabeledStatement(labeled) => {
+            crate::rule_hits::hit("S3");
             let label = labeled.label.name.as_str();
             let is_loop = matches!(
                 &labeled.body,
@@ -337,7 +368,10 @@ pub(super) fn translate_stmt_inner(
             result
         }
 
+        // P10 (uncovered): a statement form no S rule names fails closed —
+        // the fn drops with the feature tag instead of emitting a guess.
         _ => {
+            crate::rule_hits::hit("P10");
             let span_start = stmt.span().start;
             let text = stmt.span().source_text(ctx.source);
             Err(TranslateError::unsupported(
@@ -345,6 +379,17 @@ pub(super) fn translate_stmt_inner(
                 stmt_snippet(ctx.source, span_start, text),
             ))
         }
+    }
+}
+
+/// M3: the try shell's error type. On the JsError emission channel every
+/// labeled try block carries `JsError`; the legacy channel keeps `String`
+/// (byte-identical output for corpora that leave the switch off).
+fn try_err_ty(ctx: &RouteCtx) -> &'static str {
+    if ctx.js_error_channel.get() {
+        "js2rust_bridge::JsError"
+    } else {
+        "String"
     }
 }
 
@@ -390,9 +435,14 @@ fn translate_return_stmt(
             // A lib fn declaring a JSON return needs the expression
             // typed as Value: chain leaves stay `j(..)`-kept instead
             // of collapsing to a string leaf (which would stringify
-            // a returned object, route 170 `qrySignBySeq`).
-            ctx.lib_ret_wants_value
-                .set(matches!(ctx.lib_ret.get(), Some(LibRetKind::Json)));
+            // a returned object, route 170 `qrySignBySeq`). P3-3c: a
+            // Transport return (`Option<R>`) behaves identically — the
+            // pass-through tail IS the response Value the caller-site
+            // projection deserializes.
+            ctx.lib_ret_wants_value.set(matches!(
+                ctx.lib_ret.borrow().clone(),
+                Some(LibRetKind::Json) | Some(LibRetKind::Transport { .. })
+            ));
             // P1 boundary hook #3 (`return`): L1 → L2.
             // N47 表现二：整个返回表达式就是一次（可 await/括号包裹的）调用
             // 时，调用点的写回装载（`x = __wb[i].clone()`）是死写——return
@@ -549,7 +599,7 @@ fn translate_return_stmt(
             // P5a: helper returns Value — wrap any return value into
             // serde_json::Value (Route serializes, scalars via
             // to_json_value, Json passes through).
-            if let Some(kind) = ctx.lib_ret.get() {
+            if let Some(kind) = ctx.lib_ret.borrow().clone() {
                 // N23c: a `return <param>` of a BORROWED (&Value) lib
                 // param must clone — the declared return is an owned
                 // Value (removeEmpty's `return obj`).
@@ -571,12 +621,13 @@ fn translate_return_stmt(
                 // contract, so the value must land in the DECLARED
                 // type — a mismatch is a hard failure (the function
                 // falls back to its handwritten body).
-                let conv = crate::rust_translator::lib_fn::lib_return_expr(&v, kind)?;
+                let conv = crate::rust_translator::lib_fn::lib_return_expr(&v, kind, ctx)?;
                 if ctx.lib_ret_wrapped.get() {
                     Ok(ret_stmt_or_tail(
                         ctx,
                         &crate::rust_translator::expr::ok_or_passthrough(
                             crate::rust_translator::expr::unwrap_outer_parens(&conv),
+                            ctx.js_error_channel.get(),
                         ),
                     ))
                 } else {
@@ -611,12 +662,14 @@ fn translate_return_stmt(
                         ctx,
                         &crate::rust_translator::expr::ok_or_passthrough(
                             crate::rust_translator::expr::unwrap_outer_parens(&v.code),
+                            ctx.js_error_channel.get(),
                         ),
                     )),
                     _ => Ok(ret_stmt_or_tail(
                         ctx,
                         &crate::rust_translator::expr::ok_or_passthrough(
                             crate::rust_translator::expr::unwrap_outer_parens(&v.to_json_value()),
+                            ctx.js_error_channel.get(),
                         ),
                     )),
                 }
@@ -629,12 +682,14 @@ fn translate_return_stmt(
                         ctx,
                         &crate::rust_translator::expr::ok_or_passthrough(
                             crate::rust_translator::expr::unwrap_outer_parens(&v.code),
+                            ctx.js_error_channel.get(),
                         ),
                     )),
                     _ => Ok(ret_stmt_or_tail(
                         ctx,
                         &crate::rust_translator::expr::ok_or_passthrough(
                             crate::rust_translator::expr::unwrap_outer_parens(&v.to_json_value()),
+                            ctx.js_error_channel.get(),
                         ),
                     )),
                 }
@@ -644,6 +699,7 @@ fn translate_return_stmt(
                         ctx,
                         &crate::rust_translator::expr::ok_or_passthrough(
                             crate::rust_translator::expr::unwrap_outer_parens(&v.code),
+                            ctx.js_error_channel.get(),
                         ),
                     )),
                     // Helper result in a return position: the by-name
@@ -710,7 +766,7 @@ fn translate_return_stmt(
                 Ok(format!(
                     "    {temp} = Some(serde_json::Value::Null);\n    break '{label} Ok(());\n"
                 ))
-            } else if let Some(kind) = ctx.lib_ret.get() {
+            } else if let Some(kind) = ctx.lib_ret.borrow().clone() {
                 // `return;` in a lib fn yields the declared type's
                 // zero value (JS `undefined` is falsy/empty).
                 if ctx.lib_ret_wrapped.get() {
@@ -843,10 +899,23 @@ pub(super) fn translate_throw(
     ctx: &RouteCtx,
     scope: &Scope,
 ) -> Result<String, TranslateError> {
+    // C3: the payload's error-channel variant mapping source (every throw
+    // today collapses to Message; the variant split rides this emission).
+    crate::rule_hits::hit("C3");
     let v = translate_expr(&ts.argument, ctx, scope)?;
     let payload = match v.ty {
         JsType::Str | JsType::Json => format!("{}.to_string()", v.code),
         _ => format!("serde_json::to_string(&{}).unwrap_or_default()", v.code),
+    };
+    // M3: on the JsError channel every direct `Err(..)` producer wraps its
+    // payload — `JsError::from(<String expr>)` reduces to `Message(..)`
+    // today and leaves the future variant mapping (business/rethrow/host)
+    // one template edit away. On the legacy String channel the wrap is
+    // omitted so the output stays byte-identical.
+    let payload = if ctx.js_error_channel.get() {
+        format!("js2rust_bridge::JsError::from({payload})")
+    } else {
+        payload
     };
     // N24: capture-mode map/flatMap callback throw (routes/118). Priority:
     // a try INSIDE the callback (pushed after the callback's entry depth)
@@ -962,7 +1031,8 @@ pub(super) fn translate_try(
 
     let mut out = String::new();
     out.push_str(&format!(
-        "    let __try_{n}: Result<(), String> = '{label}: {{\n"
+        "    let __try_{n}: Result<(), {}> = '{label}: {{\n",
+        try_err_ty(ctx)
     ));
     out.push_str(&body);
     // B5 pass 2: a try body that cannot complete normally (trailing
@@ -1003,11 +1073,21 @@ pub(super) fn translate_try(
             }
         };
         let rust_name = catch_param_rust_name(&js_name, &handler.body.body, ctx);
+        // M3: on the JsError channel the caught value is an enum — Display
+        // renders `Message` bare (every production site emits Message
+        // today), so the JSON-or-string guard keeps the exact old
+        // semantics: a host-error JSON parses to an object, a business
+        // string falls back to `Value::String`.
+        let caught = if ctx.js_error_channel.get() {
+            format!("__e_{n}.to_string()")
+        } else {
+            format!("__e_{n}")
+        };
         out.push_str(&format!(
-            "        let {rust_name}: serde_json::Value = serde_json::from_str(&__e_{n})\n"
+            "        let {rust_name}: serde_json::Value = serde_json::from_str(&{caught})\n"
         ));
         out.push_str(&format!(
-            "            .unwrap_or(serde_json::Value::String(__e_{n}));\n"
+            "            .unwrap_or(serde_json::Value::String({caught}));\n"
         ));
         scope.declare(&js_name, VarKind::JsonValue);
     }
@@ -1205,7 +1285,7 @@ pub(super) fn translate_try_finally(
     let ret_capture = (ret_returns || catch_returns)
         && !ret_others
         && !catch_others
-        && ctx.lib_ret.get().is_none();
+        && ctx.lib_ret.borrow().clone().is_none();
     if ret_others || catch_others {
         return Err(TranslateError::unsupported(
             "try_finally_early_exit",
@@ -1287,11 +1367,13 @@ pub(super) fn translate_try_finally(
         ));
     }
     out.push_str(&format!(
-        "    let __res_{n}: Result<(), String> = '{outer}: {{\n"
+        "    let __res_{n}: Result<(), {}> = '{outer}: {{\n",
+        try_err_ty(ctx)
     ));
     if has_handler {
         out.push_str(&format!(
-            "        let {inner}: Result<(), String> = '{inner}: {{\n"
+            "        let {inner}: Result<(), {}> = '{inner}: {{\n",
+            try_err_ty(ctx)
         ));
     }
     out.push_str(&body);
@@ -1337,11 +1419,20 @@ pub(super) fn translate_try_finally(
                 }
             };
             let rust_name = catch_param_rust_name(&js_name, &handler.body.body, ctx);
+            // M3: same JsError catch-binding rule as the plain try path —
+            // Display of `Message` is the bare payload, so the guard keeps
+            // the old JSON-or-string semantics. The cloned tail only exists
+            // on the String channel (`to_string()` already owns on JsError).
+            let (caught, cloned) = if ctx.js_error_channel.get() {
+                (format!("__e_{n}.to_string()"), String::new())
+            } else {
+                (format!("__e_{n}"), ".clone()".to_string())
+            };
             out.push_str(&format!(
-                "                let {rust_name}: serde_json::Value = serde_json::from_str(&__e_{n})\n"
+                "                let {rust_name}: serde_json::Value = serde_json::from_str(&{caught})\n"
             ));
             out.push_str(&format!(
-                "                    .unwrap_or(serde_json::Value::String(__e_{n}.clone()));\n"
+                "                    .unwrap_or(serde_json::Value::String({caught}{cloned}));\n"
             ));
             scope.declare(&js_name, VarKind::JsonValue);
         }
@@ -1933,6 +2024,10 @@ pub(super) fn translate_expr_stmt(
                 // N12: `await Promise.all(list);` in statement position —
                 // the joined Vec is an owned value, discard it.
                 | JsType::JsonVec
+                // P3-3c-2: a discarded transport site — `await golang(..);`
+                // — monomorphized with the shared empty R; the Option is
+                // an owned value, discarded like the Json predecessor.
+                | JsType::OptStruct
                 | JsType::Str => Ok(format!("    let _ = {};\n", v.code)),
                 _ => Err(TranslateError::unsupported(
                     "await_stmt",

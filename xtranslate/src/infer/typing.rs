@@ -45,6 +45,18 @@ pub enum Ty {
     /// A JSDoc `{…}` literal: "some object". The projection layer owns the
     /// concrete shape, so this arm covers any `Obj`.
     AnyObj,
+    /// An M-boundary dictionary (BOUNDARY_STATIC_PLAN.md): the KEYS are
+    /// computed at run time, the VALUES share one statically typed shape.
+    /// Rendered `Map<String, T>`. No inference rule PRODUCES this yet — the
+    /// value-unification producer lands together with its first real
+    /// consumer (the dynamic-key corpus repairs, e.g. campOn's array
+    /// leaf); the variant exists so the lattice, the artifact and the
+    /// config-side reader round-trip the type the moment it does. Adding
+    /// it without a producer keeps every existing solve unchanged (the
+    /// `allow` below is exactly this scaffolding and dies with the
+    /// producer batch).
+    #[allow(dead_code)]
+    Map(Box<Ty>),
     /// A callback the JSDoc declares as a function type
     /// (`function(numberCard:NumberCard,phoneType:String)`), carrying the
     /// declared parameter types (empty when the signature is bare). Callbacks
@@ -108,6 +120,7 @@ impl fmt::Display for Ty {
                 write!(f, "联合{{{inner}}}")
             }
             Ty::AnyObj => f.write_str("Object"),
+            Ty::Map(t) => write!(f, "Map<String, {t}>"),
             Ty::Callback(ts) => {
                 let inner = ts
                     .iter()
@@ -160,7 +173,7 @@ pub fn union_of(a: &Ty, b: &Ty) -> Ty {
     Ty::Union(arms)
 }
 
-/// R38 (2026-12-01): the ONLY legal variant shape is `T | null` (or
+/// R27 (2026-12-01): the ONLY legal variant shape is `T | null` (or
 /// `T | undefined`), which this phase reads as `Option<T>`. Any other union —
 /// `T | boolean`, `number | string`, … — is a JSDoc defect to repair upstream,
 /// never a type the lattice adopts: the business does not allow a value to be
@@ -171,7 +184,7 @@ pub fn is_null_variant(arms: &[Ty]) -> bool {
     arms.len() == 2 && arms.iter().any(is_nullish) && arms.iter().any(|t| !is_nullish(t))
 }
 
-/// R39 (2026-12-01): the nullable wrap. A class marked nullable becomes
+/// R28 (2026-12-01): the nullable wrap. A class marked nullable becomes
 /// `Option<inner>` once its inner type is known; ⊥ stays ⊥ (nullability alone
 /// never invents a type) and `Void` stays `Void` — `return null` in a function
 /// that otherwise returns nothing keeps the `null ⊔ void = void` reading the
@@ -435,7 +448,7 @@ pub struct Slot {
     pub nullable: bool,
     /// Non-through-pass use count. Merely passing the value along (`return x`,
     /// `y = x`, argument to a corpus function) is NOT a use; consuming it
-    /// somewhere unrelated (extern call, template interpolation) is. R41: this
+    /// somewhere unrelated (extern call, template interpolation) is. R30: this
     /// no longer decides any type — the ticket reads it to tell an inference
     /// gap (consumed, still untyped) from a corpus gap (nothing to infer from).
     pub uses: u32,
@@ -493,6 +506,46 @@ pub enum ProblemKind {
     Undetermined,
     /// Join failure.
     Conflict,
+    /// Canvas category: a declared-FREE class whose evidence disagrees with
+    /// itself (the R41 mirror of `Conflict`: a declared class's conflict is
+    /// attributed to its declaration defect instead, so the two keys are
+    /// disjoint and their sum is the total class conflicts).
+    ValueConflict,
+    /// Solve-level category (slot): the JSDoc claim and the solved type
+    /// disagree (`declared` vs `solved`).
+    JsdocMismatch,
+    /// Declaration-level category: a declared union that is not `T|null`
+    /// (R27) — a JSDoc shape defect, not a solved-slot outcome.
+    IllegalUnion,
+    /// Call-site category (param slot): an authoritative param type that some
+    /// call site contradicts.
+    ArgMismatch,
+    /// Call-site category (param slot): a param with no authoritative type
+    /// receiving different types through different call sites.
+    PolymorphicParam,
+    /// Audit category: the code produced a `bool ⊔ payload` union without a
+    /// declaration — the value-or-false idiom, needs upstream confirmation.
+    CodeSentinel,
+    /// Cross-function category: one member path carrying 2+ types inside one
+    /// data source while the target site stays ⊥.
+    PathConflict,
+}
+
+impl std::fmt::Display for ProblemKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let k = match self {
+            ProblemKind::Undetermined => "undetermined",
+            ProblemKind::Conflict => "conflict",
+            ProblemKind::ValueConflict => "value_conflict",
+            ProblemKind::JsdocMismatch => "jsdoc_mismatch",
+            ProblemKind::IllegalUnion => "jsdoc_unions",
+            ProblemKind::ArgMismatch => "arg_mismatch",
+            ProblemKind::PolymorphicParam => "polymorphic_param",
+            ProblemKind::CodeSentinel => "code_sentinel",
+            ProblemKind::PathConflict => "path_conflict",
+        };
+        f.write_str(k)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -520,7 +573,7 @@ pub fn join_shapes(a: &Ty, b: &Ty, shapes: &mut BTreeMap<String, BTreeSet<String
         // Sentinel pattern (D3): a boolean beside a payload is the
         // value-or-absent marker — `x || false` / `return cond ? payload :
         // false` is `Option<payload>` for EVERY payload kind, never a
-        // conflict. R43 extended this from objects/arrays to the scalar
+        // conflict. R19 extended this from objects/arrays to the scalar
         // payloads (`redisGet`'s `… ).get || false` is `Option<String>`;
         // `res.ttl > -2 && res.ttl` is `Option<i64>`), which is what keeps a
         // boolean-fallback reader like `verifyCode` from conflicting with its
@@ -600,6 +653,16 @@ pub fn solve(
     // approximation may fill a gap, never outvote or break real evidence
     // (measured: `routeList = currentRoute` merged a projected `Obj` with a
     // real array and was reported as a corpus defect).
+    //
+    // R22-1 note (Q2 gap 2, closed 2026-12-06 by measurement): the class
+    // union is built ONLY from value-movement syntax (assignment / return /
+    // push edges and call-result flows) — the same transfers a data-source
+    // group is made of. Same-named paths in different functions never join
+    // here without a transfer. Measured on the 963 corpus: 520 classes span
+    // >1 (owner, root) key but exactly 0 cross-owner classes hold 2+ real
+    // struct evidences; the 5 multi-shape classes are all single-owner
+    // push/alias classes (`datas.push(data1)`), i.e. genuine transfers. No
+    // source-group restriction is needed at this layer.
     let mut class_ty: Vec<Ty> = vec![Ty::Unknown; n];
     let mut member: Vec<usize> = vec![usize::MAX; n];
     for (i, _slot) in slots.iter().enumerate() {
@@ -650,14 +713,14 @@ pub fn solve(
     for (root, decl) in declared_ty.iter().enumerate() {
         if let Some(decl) = decl {
             let all_admitted = match decl {
-                // R38: only `T|null` is a legal variant; any other union is a
+                // R27: only `T|null` is a legal variant; any other union is a
                 // JSDoc defect and must NOT type the class (it would launder a
                 // real divergence into a supported type).
                 Ty::Union(arms) => is_null_variant(arms) && union_covers(arms, &ev_by_class[root]),
                 other => ev_by_class[root].iter().all(|t| covers(other, t)),
             };
             if all_admitted {
-                // R38: `T|null` is READ as `Option<T>` — the variant IS the
+                // R27: `T|null` is READ as `Option<T>` — the variant IS the
                 // absence marker, so the class takes the optional form rather
                 // than carrying a Union the emitter would have to reinterpret.
                 class_ty[root] = match decl {
@@ -699,7 +762,7 @@ pub fn solve(
                 detail: "no evidence reached this slot".into(),
             }),
             // A union the CODE produced is a divergence unless a LEGAL
-            // declaration (R38: `T|null` only) admits it. An illegal union
+            // declaration (R27: `T|null` only) admits it. An illegal union
             // declaration does not launder the divergence — the repair is
             // upstream, in the JSDoc.
             Ty::Union(arms) => {
@@ -738,7 +801,7 @@ pub fn solve(
 /// signature. Iterated to a fixpoint so chained calls converge
 /// (`A return B()`, `B return C()`).
 ///
-/// R43: an injected type CARRIES THE SOURCE CLASS's Evidence QUALITY. When the
+/// R9: an injected type CARRIES THE SOURCE CLASS's Evidence QUALITY. When the
 /// source class's type was derived entirely from approximation evidence (a D7
 /// projection guess), the injection into the consumer is marked approximate
 /// too — a guess may fill a bottom slot, never become real evidence on the
@@ -828,7 +891,27 @@ mod tests {
         slot
     }
 
-    /// R43 (2026-12-02): a call result flowing out of an approx-only class
+    /// P3-1c: the M-boundary dictionary rounds through the artifact as
+    /// `Map<String, T>` — dynamic keys, statically typed values. No
+    /// producer exists yet (the lattice stays unchanged); rendering and
+    /// wrapping (Opt) must stay faithful for the first consumer.
+    #[test]
+    fn map_boundary_renders_typed_values() {
+        assert_eq!(
+            Ty::Map(Box::new(Ty::Str)).to_string(),
+            "Map<String, String>"
+        );
+        assert_eq!(
+            Ty::Map(Box::new(Ty::Obj("S_x_resp".into()))).to_string(),
+            "Map<String, Obj(S_x_resp)>"
+        );
+        assert_eq!(
+            Ty::Opt(Box::new(Ty::Map(Box::new(Ty::I64)))).to_string(),
+            "Option<Map<String, i64>>"
+        );
+    }
+
+    /// R9 (2026-12-02): a call result flowing out of an approx-only class
     /// stays approximate on the consumer. The guess may fill a bottom slot;
     /// whenever the consumer holds real contradicting evidence (`=== 1` gives
     /// i64) it must win, not conflict. This is the `payDetailResp.status`
@@ -854,7 +937,7 @@ mod tests {
         );
     }
 
-    /// R43: `bool ⊔ {Object}` is the value-or-absent sentinel, same as
+    /// R19: `bool ⊔ {Object}` is the value-or-absent sentinel, same as
     /// `bool ⊔ Obj(..)` / `bool ⊔ Array(..)` — `isEmptyObject(resp) ? false
     /// : resp` is `Option<Object>`.
     #[test]
@@ -863,7 +946,7 @@ mod tests {
         assert_eq!(j, Ty::Opt(Box::new(Ty::AnyObj)));
     }
 
-    /// R38 (2026-12-01) replaced D4-revised: only `T|null` is a legal variant,
+    /// R27 (2026-12-01) replaced D4-revised: only `T|null` is a legal variant,
     /// so `boolean | {…}` no longer types the slot. The evidence still joins to
     /// the sentinel reading (`Option<T>`) and the illegal declaration is a
     /// repair item in the ticket (`§1.5`), not a lattice decision.
@@ -881,7 +964,7 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
     }
 
-    /// R38: a `T|null` declaration is LEGAL and reads as `Option<T>` — the
+    /// R27: a `T|null` declaration is LEGAL and reads as `Option<T>` — the
     /// union is never carried into the emitter as a two-armed type.
     #[test]
     fn null_variant_declaration_reads_as_option() {
@@ -979,7 +1062,7 @@ mod tests {
         assert_eq!(number_literal_to_ty(9_007_199_254_740_992.0), Ty::F64);
     }
 
-    /// R39: null showed up as a TYPE because a slot whose only evidence was
+    /// R28: null showed up as a TYPE because a slot whose only evidence was
     /// `x === null` joined Null with itself. Such a slot now stays ⊥ (the
     /// nullability flag is all it gets), and the wrap must not turn ⊥ or Void
     /// into an Option either — `return null` in an otherwise void function

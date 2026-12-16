@@ -42,6 +42,15 @@ pub struct InferResult {
     pub structs: BTreeMap<String, BTreeSet<String>>,
     /// Directional arg→param candidates, resolved after solving.
     pub param_args: Vec<(usize, ArgTy, String)>,
+    /// P3-1b: per-site transport-boundary evidence — every call site into
+    /// a D7 boundary function, as `(callee unique name, site, param slot,
+    /// arg candidate)`. The D7 arm of `call_ty` returns before the
+    /// generic argument loop, so `param_args` never sees these; the T-row
+    /// signature derivation (BOUNDARY_STATIC_PLAN.md) monomorphizes from
+    /// this evidence plus the census fingerprints. The ret direction is
+    /// NOT recorded here: D7 callers take the projection approximation
+    /// (`S1`/`Approx`), visible in the caller-local solved types.
+    pub boundary_sites: Vec<(String, String, usize, ArgTy)>,
     /// Directed call-result flows: (consumer slot, callee ret slot). The
     /// callee's type flows into the consumer, never the other way.
     pub flows: Vec<(usize, usize)>,
@@ -56,6 +65,17 @@ pub struct InferResult {
     /// via an earlier use or declaration, the container via an access chain
     /// in the shape scan): never a phantom slot for an unused binding.
     pub iter_bindings: Vec<(usize, usize, bool)>,
+    /// R15 second pass candidates — `x[k]` sites the scan-time evidence
+    /// could not classify, as `(container path with trailing [], key local
+    /// name)`. The post-solve pass reads the KEY's solved slot: string ⇒
+    /// the container is an object, numeric ⇒ an array. Sites whose container
+    /// path never got a slot (no other evidence) are dropped.
+    pub dyn_key_pending: Vec<(String, String)>,
+    /// R42 (Q2 gap 8): owner -> per-fn throw-site forms (business /
+    /// business_err / rethrow / host / other, one entry per `throw`). An
+    /// owner present here IS the function-level can-throw decision; the
+    /// emission-side variant switch stays with the emitter (deferred M3).
+    pub fn_throws: BTreeMap<String, Vec<String>>,
     /// S1 alignment candidates, recorded where the projection layer already
     /// resolves a path against the file's own schema-expanded root: one row
     /// per (EXACT resolution, struct-typed leaf). Exact root resolution

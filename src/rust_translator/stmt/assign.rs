@@ -16,6 +16,8 @@ pub(super) fn translate_assign_stmt(
 ) -> Result<String, TranslateError> {
     use oxc::ast::ast::AssignmentTarget;
 
+    crate::rule_hits::hit("S2");
+
     // N24: `<regex>.lastIndex = expr` — the exec state cursor (routes/118
     // extractSpans). The receiver is an exec-receiver identifier, so this is
     // NOT a JSON member write: it assigns the accompanied `<re>_li` cursor
@@ -279,6 +281,17 @@ fn assign_plain(
         ));
     }
     let assign_code = match (scope.lookup(&name), &rhs.ty) {
+        // P3-3b: a boundary-struct slot receives its boundary-row await —
+        // the value is already `Option<S_..>`; store it directly (no Value
+        // round-trip). Anything else cannot compile into the slot; fail
+        // closed at emission rather than deferring to rustc.
+        (Some(VarKind::BoundaryStruct { .. }), JsType::OptStruct) => rhs.code.clone(),
+        (Some(VarKind::BoundaryStruct { .. }), ty) => {
+            return Err(TranslateError::unsupported(
+                "assign_boundary_slot",
+                format!("{name} = {} (boundary-struct slot)", ty.name()),
+            ));
+        }
         // L7-null: `custCodes = [custCode]` — box each element into
         // the Value list the binding was promoted to. The literal
         // translates as a Vec<String> (VecStr) or a `&[&str; N]`
@@ -1137,6 +1150,104 @@ pub(super) fn translate_member_assign(
                 ));
             }
         }
+    }
+    // P3-3c-2 (completing writes): `<payload>.k = v` / `<payload>["k"] = v`
+    // on a claimed payload struct binding. The view typed the field
+    // Option-wrapped (a conditional write may never land) or at the merged
+    // ty (a literal-initialized field a later write REwrites); the write
+    // lowers into a struct field assignment, the value lifted by the
+    // shared `payload_lift` (artifact authority + json-leaf backstop +
+    // the divergence guards).
+    if let Some(VarKind::PayloadStruct { name: ps }) = scope.lookup(&root) {
+        let ps = ps.clone();
+        // The authoritative field table is the ARTIFACT's (installed
+        // process-wide before translation) — never the transport-def
+        // appendix, whose registration order (decl → WRITE → call site)
+        // does not exist for a write that precedes the call.
+        let merged_name = ctx.payload_site_view_of(&ps).unwrap_or(ps.clone());
+        // The artifact table first; a fallback-1 synth (a nested fn's
+        // scope-literal claim — no artifact owner) answers through its
+        // registered view map instead (Rust spellings: a裸 struct name is
+        // normalized to the artifact notation for `payload_lift`).
+        let table_fallback = crate::boundary_sig::transport_payload_fields(&ps).map(|vf| {
+            vf.into_iter()
+                .map(|(k, t)| {
+                    let art = if t.starts_with("Option<")
+                        || matches!(
+                            t.as_str(),
+                            "String" | "i64" | "f64" | "bool" | "Vec<String>"
+                        ) {
+                        t.clone()
+                    } else if let Some(inner) =
+                        t.strip_prefix("Option<").and_then(|s| s.strip_suffix('>'))
+                    {
+                        format!("Option<Obj({inner})>")
+                    } else {
+                        format!("Obj({t})")
+                    };
+                    (k, art)
+                })
+                .collect::<std::collections::BTreeMap<String, String>>()
+        });
+        let Some(table) =
+            crate::boundary_sig::boundary_field_table(&merged_name).or(table_fallback)
+        else {
+            return Err(TranslateError::unsupported(
+                "payload_write_unregistered",
+                format!(
+                    "payload struct `{ps}` of `{root}` has no field table (view `{merged_name}` \
+                     neither registered nor an artifact struct)"
+                ),
+            ));
+        };
+        let Some(art_ty) = table.get(&key) else {
+            return Err(TranslateError::unsupported(
+                "payload_write_unknown_field",
+                format!(
+                    "`{root}.{key}` writes a field the struct `{merged_name}` does not carry \
+                     (a completing write was never declared, or a dynamic-only key)"
+                ),
+            ));
+        };
+        let v = crate::rust_translator::expr::translate_expr(right, ctx, scope)?;
+        // The Option shell: a VIEW carries the authoritative answer (it
+        // decided at declaration which fields the literal did NOT spell —
+        // those are Option-wrapped); a plain claim's binding covers the
+        // merged struct exactly (claim == coverage checked), so its write
+        // RE-writes an already-initialized field at its own ty — no wrap.
+        let wrap_some = ctx
+            .payload_site_view_of(&ps)
+            .and_then(|_| crate::boundary_sig::transport_payload_fields(&ps))
+            .and_then(|vf| vf.get(&key).cloned())
+            .map(|view_ty| {
+                view_ty.starts_with("Option<")
+                    && view_ty
+                        != crate::boundary_emit::owned_rust_ty(art_ty, &ps).unwrap_or_default()
+            })
+            .unwrap_or(false);
+        let lift_ty = if wrap_some {
+            art_ty
+                .strip_prefix("Option<")
+                .and_then(|s| s.strip_suffix('>'))
+                .unwrap_or(art_ty.as_str())
+                .to_string()
+        } else {
+            art_ty.clone()
+        };
+        let lifted =
+            crate::rust_translator::expr::payload_lift(right, &v, &lift_ty, &ps, &key, ctx, scope)?;
+        let value = if wrap_some {
+            format!("Some({lifted})")
+        } else {
+            lifted
+        };
+        let ident = crate::boundary_emit::field_ident(&key).0;
+        return Ok(format!(
+            "    {}.{} = {};\n",
+            ctx.rust_name(&root),
+            ident,
+            value
+        ));
     }
     match scope.lookup(&root) {
         Some(VarKind::JsonValue) | Some(VarKind::Extra) => {}

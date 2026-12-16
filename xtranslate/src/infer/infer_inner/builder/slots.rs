@@ -6,6 +6,7 @@ impl<'a> Builder<'a> {
     pub(in crate::infer) fn new(
         st: &'a SymbolTable,
         dynamic: HashSet<String>,
+        wire: crate::infer::engine::WireForwarders,
         proj: Projections,
         global: BTreeMap<String, Vec<Ty>>,
         schema: Option<schema::Schema>,
@@ -23,13 +24,19 @@ impl<'a> Builder<'a> {
             fn_index: BTreeMap::new(),
             combinators: HashSet::new(),
             dynamic,
+            wire,
+            wire_structs: HashSet::new(),
             param_args: Vec::new(),
+            boundary_sites: Vec::new(),
             flows: Vec::new(),
             cur_file: String::new(),
             lines: typing::LineIndex::default(),
             union_decls: Vec::new(),
             sentinel_decls: Vec::new(),
             iter_bindings: Vec::new(),
+            throw_forms: Vec::new(),
+            fn_throws: std::collections::BTreeMap::new(),
+            dyn_key_pending: Vec::new(),
             align_candidates: Vec::new(),
             proj_evs: Vec::new(),
             globals: Vec::new(),
@@ -185,13 +192,14 @@ impl<'a> Builder<'a> {
         format!("S_{}_{}", self.owner, norm)
     }
 
-    /// A shared global read (R22): an imported module constant (`DAY_MS`
+    /// A shared global read (R33): an imported module constant (`DAY_MS`
     /// from SyncPub) or a same-file top-level const behaves as a typed
     /// zero-argument host call. The type comes from the corpus LITERAL
-    /// (N1/R23: never from `[constants]` in js2rust.toml), so `10 * DAY_MS`
+    /// (N1/R34: never from `[constants]` in js2rust.toml), so `10 * DAY_MS`
     /// is i64 arithmetic, not ⊥. Free identifiers that resolve to nothing
-    /// (runtime globals like `isPreview`) stay ⊥ — usage inference (R21)
-    /// owns those.
+    /// (runtime globals like `isPreview`) stay ⊥ — the weak-string default
+    /// (R30) owns them; the plan's N3 reverse inference was measured empty
+    /// and dropped (2026-12-06).
     ///
     /// N7a: the FOLDED value wins — `const X = 10 * 60 * 1000` has no literal
     /// in the symbol table, but its folded value is 600000 (i64).

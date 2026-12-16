@@ -231,6 +231,7 @@ pub(in crate::pipeline) fn explicit_handler_imports(
     body: &str,
     handlers_defs: &std::collections::BTreeSet<String>,
     gen_items: &std::collections::BTreeSet<String>,
+    boundary_structs: &[String],
     is_route: bool,
     route_struct_name: &str,
 ) -> String {
@@ -311,6 +312,23 @@ pub(in crate::pipeline) fn explicit_handler_imports(
     ));
     if code.contains("types::") {
         out.push_str("use super::super::types;\n");
+    }
+    // P3-3a: boundary structs (S rows) are emitted AFTER the projection
+    // layer in types.rs and are not re-exported by name anywhere else, so a
+    // body naming one (sig position or constructor call) imports it
+    // straight from the types module.
+    // P3-3c-2: the transport P/R names ride the same list (turbofish
+    // positions name them just as structurally).
+    let boundary_used: Vec<&str> = boundary_structs
+        .iter()
+        .map(String::as_str)
+        .filter(|n| tokens.contains(*n))
+        .collect();
+    if !boundary_used.is_empty() {
+        out.push_str(&format!(
+            "use super::super::types::{{{}}};\n",
+            boundary_used.join(", ")
+        ));
     }
     // S2: a gray-released typed entry carries `Result<T, JsError>`; the type
     // itself (not a host_bridge path segment) needs its own use line.

@@ -38,11 +38,28 @@ pub use self::model::{
 // `ExprTy` stays infer-internal: children reach it as `super::ExprTy`.
 use self::model::ExprTy;
 
+/// P3-3c-2 (per-site wires): the toml rows whose sig RETURNS
+/// `serde_json::Value` — host wire forwarders (`golang`, `java`,
+/// `funcScript`, the eop wrappers, …). The response shape is a function of
+/// the ENDPOINT (a runtime string), never of the corpus, so no call-site
+/// unification or same-field-set name merge is honest. Two views of one
+/// fact: `uniques` keys the corpus fn symbols (call_ty's short-circuit);
+/// `js` keys the `await:<js>` rhs-source labels (the wire-root struct
+/// marking in the shape scan, and the canon skip).
+#[derive(Default, Clone, Debug)]
+pub(crate) struct WireForwarders {
+    pub uniques: HashSet<String>,
+    pub js: HashSet<String>,
+}
+
 #[path = "infer_inner/jsdoc.rs"]
 mod jsdoc;
 use self::jsdoc::*;
 // Read by `sv_typing.rs` for the repair-ticket union/sentinel audit.
 pub(super) use self::jsdoc::jsdoc_ty;
+// Read by `passes/jsdoc_ret_fields.rs` (D-11, S2B): the inline-object
+// `@returns` declaration readers.
+pub(super) use self::jsdoc::{jsdoc_inline_fields, jsdoc_ret_object_fields};
 
 #[path = "infer_inner/helpers.rs"]
 mod helpers;
@@ -72,12 +89,16 @@ pub(super) use self::entry::infer;
 #[path = "infer_inner/tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "infer_inner/d7_tests.rs"]
+mod d7_tests;
+
 struct Builder<'a> {
     st: &'a SymbolTable,
     module: String,
     imports: HashMap<String, (String, String)>, // local -> (module, imported)
     local_fns: HashMap<String, String>,         // js_name -> unique_name (same module)
-    /// Same-file top-level consts (js_name -> Ty from the literal), for R22.
+    /// Same-file top-level consts (js_name -> Ty from the literal), for R33.
     file_consts: HashMap<String, Ty>,
     slots: Vec<Slot>,
     eqs: Vec<(usize, usize)>,
@@ -90,8 +111,29 @@ struct Builder<'a> {
     combinators: HashSet<String>,
     /// D7 dynamic boundaries: their ret is never unified with a call site.
     dynamic: HashSet<String>,
+    /// P3-3c-2 (per-site wires): host wire forwarders — js/async.js
+    /// `golang`/`java`/`funcScript`/…, the toml rows whose sig RETURNS
+    /// `serde_json::Value`. The response shape is a function of the
+    /// ENDPOINT (the first argument, a runtime string), never of the
+    /// corpus — every call site's local must stay its own class, or all
+    /// 239 golang sites solve into ONE giant join (the shared-name
+    /// conflicts the 7/N gate kept demoting). A call there returns ⊥ and
+    /// the site's own read set (owner-scoped struct) owns the type.
+    wire: WireForwarders,
+    /// P3-3c-2: the shape structs whose ROOT is a wire-forwarder response
+    /// (`await golang(...)`'s local and its member/elem paths). Never
+    /// canonicalized onto another fn's same-field-set struct — equal
+    /// field NAMES are not an equal WIRE (eop014 and eop019 both say
+    /// Results, one is an array of objects and the other a string).
+    wire_structs: HashSet<String>,
     /// Directional arg→param candidates: (param slot, argument type, site).
     param_args: Vec<(usize, ArgTy, String)>,
+    /// P3-1b: per-site transport-boundary evidence — call sites into D7
+    /// boundary functions, `(callee unique, site, param slot, arg
+    /// candidate)`. The D7 arm of `call_ty` returns before the generic
+    /// argument loop, so `param_args` never sees these; the T-row
+    /// monomorphization (`BOUNDARY_STATIC_PLAN.md`) consumes this.
+    pub(crate) boundary_sites: Vec<(String, String, usize, ArgTy)>,
     /// Directed call-result flows: (consumer slot, callee ret slot).
     flows: Vec<(usize, usize)>,
     /// Corpus file being scanned and its line index (for `rel:line` labels).
@@ -103,6 +145,18 @@ struct Builder<'a> {
     pub(crate) sentinel_decls: Vec<(String, String, String)>,
     /// P4: for-of / for-in bindings — (binding slot, container slot, for-in?).
     pub(crate) iter_bindings: Vec<(usize, usize, bool)>,
+    /// R42 (Q2 gap 8): per-FUNCTION throw-site forms, in body order. Owner is
+    /// `self.owner` at the time; cleared in `begin_fn` (see builder). Feeds
+    /// the function-level can-throw decision and the variant census.
+    pub(crate) throw_forms: Vec<String>,
+    /// R42: owner -> the drained per-fn throw forms (begin_fn collects them
+    /// here after the body walk so the census survives into InferResult).
+    pub(crate) fn_throws: std::collections::BTreeMap<String, Vec<String>>,
+    /// R15 second-pass candidates: `x[k]` sites unresolved at scan time,
+    /// `(container path (with []), key local name)`. Keyed by NAME, not
+    /// slot id — the key's slot may be created after the site in body order;
+    /// the pass re-resolves (owner, Local, name) at solve time.
+    pub(crate) dyn_key_pending: Vec<(String, String)>,
     /// S1 alignment candidates (see [`AlignCandidate`]).
     pub(crate) align_candidates: Vec<AlignCandidate>,
     /// Projection evidence injected this body: (slot, evidence index, root

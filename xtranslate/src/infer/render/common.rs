@@ -247,7 +247,7 @@ pub(crate) fn field_name_of(names: &[String]) -> Option<String> {
 /// tool can prove which binding disagrees and where, but not the business
 /// contract, so the owner must pick the fix that matches the call sites.
 ///
-/// `unions` carried the audit list of JSDoc-declared unions; R38 moved that
+/// `unions` carried the audit list of JSDoc-declared unions; R27 moved that
 /// list into the ticket itself (the union section, illegal ones only), so the parameter is
 /// gone and the JSON key `declared_unions` keeps the full audit.
 ///
@@ -259,6 +259,11 @@ pub(crate) fn ty_to_jsdoc(t: &crate::infer::typing::Ty) -> Option<String> {
     use crate::infer::typing::Ty;
     Some(match t {
         Ty::Unknown | Ty::Conflict(_) | Ty::Poly(_) => return None,
+        // P3-1c: a typed-value dictionary (Map boundary) has no spelling
+        // in the corpus's JSDoc dialect — `{Object}` would erase the value
+        // type the lattice knows. A draft never invents a type, so the
+        // suggestion stays `None` until the dialect decision lands.
+        Ty::Map(_) => return None,
         Ty::I64 | Ty::F64 => "number".into(),
         Ty::Str => "string".into(),
         Ty::Bool => "boolean".into(),
@@ -291,7 +296,7 @@ pub(crate) fn ty_to_jsdoc(t: &crate::infer::typing::Ty) -> Option<String> {
 }
 
 /// True when every evidence item behind a slot is an approximation (a
-/// projection guess riding on an unprojected D7 root, R35). Such a slot may be
+/// projection guess riding on an unprojected D7 root, R22). Such a slot may be
 /// typed for the EMITTER, but asking the corpus owner to freeze that guess in
 /// a JSDoc line would turn an inference approximation into a contract.
 pub(crate) fn approx_only(s: &crate::infer::typing::Slot) -> bool {
@@ -498,7 +503,7 @@ mod jsdoc_tests {
         });
         // A nonexistent corpus root must not break rendering: the excerpt is
         // simply omitted.
-        // R38: a `T|boolean` declaration is a JSDoc SHAPE defect now, so it is
+        // R27: a `T|boolean` declaration is a JSDoc SHAPE defect now, so it is
         // LISTED in the union section (with its pipe escaped inside the cell).
         let md = render_ticket(
             &cf,

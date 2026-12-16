@@ -222,6 +222,1228 @@ pub(crate) fn is_js_builtin_object(name: &str) -> bool {
 /// row says `layer = "lib"` lowers to `corpus_lib::<rust>(host, ..)` — the
 /// facade, not `run_fn_dyn`. Arguments marshal per the row's `args` kinds.
 /// `None` when `name` is not a lib fn (caller falls through).
+///
+/// ============================================================================
+/// P3-3c-2: transport-row call sites (per-site `<P, R>` monomorphization)
+/// ============================================================================
+///
+/// A transport row's sig is generic (`<P: serde::Serialize, R: serde::
+/// DeserializeOwned>` with an `Option<R>` ret): the body physically cannot
+/// know either shape, so EVERY call site supplies both (A2). The arm:
+///
+/// - marshals the non-payload params like any Str/OptStr lib row;
+/// - monomorphizes P from the payload expression itself (`null` → `()`,
+///   an object literal → a per-site struct synthesized from the literal's
+///   own translated properties — registered for the types.rs appendix;
+///   identifier payloads are the typed-payload-var class, a later batch);
+/// - resolves R through the body-hint scan: the site's bound var → the
+///   artifact's `(owner, var)` evidence (guarded by its `await:<row>`
+///   source tag); a DISCARDED statement site takes the shared empty
+///   struct (R = {}, the pre-registered class); anything the scan did not
+///   record (ternary/closure inits, missing evidence, multi-source vars)
+///   fails closed with the site spelled.
+fn lib_transport_call(
+    name: &str,
+    f: &crate::host_table::NativeFn,
+    call: &CallExpression,
+    ctx: &RouteCtx,
+    scope: &Scope,
+) -> Result<Option<JsValue>, TranslateError> {
+    use crate::host_table::Arg;
+    let line = line_of(ctx.source, call.span.start);
+    // A bare future (Promise.all argument) has no resolved value in hand —
+    // fail closed (the same rule as the S-row boundary path).
+    if f.r#async && ctx.future_position.get() {
+        return Err(TranslateError::unsupported(
+            "lib_transport_future_position",
+            format!("L{line}: `{name}` transport call in future position"),
+        ));
+    }
+    // The payload slot: the one `GenSer` position (config-validated).
+    let payload_idx = f
+        .args
+        .iter()
+        .position(|a| matches!(a, Arg::GenSer))
+        .ok_or_else(|| {
+            TranslateError::unsupported(
+                "lib_transport_payload_slot",
+                format!("L{line}: `{name}` is a transport row without a GenSer arg (config error)"),
+            )
+        })?;
+    let row_js = f.js.unwrap_or_default().to_string();
+
+    // Non-payload params: every transport row in the corpus is
+    // `(name: &str, <payload>)` — marshal Str/OptStr exactly like the
+    // ordinary facade path; other Arg kinds fail closed until one exists.
+    let mut parts: Vec<String> = Vec::with_capacity(call.arguments.len());
+    let mut payload: Option<TransportPayload> = None;
+    for (i, a) in call.arguments.iter().enumerate() {
+        if i == payload_idx {
+            let Some(expr) = a.as_expression() else {
+                return Err(TranslateError::unsupported(
+                    "lib_transport_arg_form",
+                    format!("L{line}: `{name}` payload is not a plain expression"),
+                ));
+            };
+            payload = Some(transport_payload_arg(&row_js, expr, call, ctx, scope)?);
+            continue;
+        }
+        let Some(expr) = a.as_expression() else {
+            return Err(TranslateError::unsupported(
+                "lib_transport_arg_form",
+                format!("L{line}: `{name}` argument {i} is not a plain expression"),
+            ));
+        };
+        match f.args.get(i) {
+            Some(Arg::Str) | Some(Arg::OptStr) => {
+                let v = translate_expr(expr, ctx, scope)?;
+                let s = v.coerce_str().ok_or_else(|| {
+                    TranslateError::unsupported(
+                        "lib_transport_arg_type",
+                        format!(
+                            "L{line}: `{name}` arg {i} is {}, a string is marshalled",
+                            v.ty.name()
+                        ),
+                    )
+                })?;
+                parts.push(v.coerced_str_arg(s));
+            }
+            other => {
+                return Err(TranslateError::unsupported(
+                    "lib_transport_arg_form",
+                    format!(
+                        "L{line}: `{name}` arg {i} marshals as {other:?} — only Str/OptStr \
+                         non-payload params are defined on transport rows"
+                    ),
+                ));
+            }
+        }
+    }
+    // An OMITTED payload slot (or an explicit `null`) is the unit payload —
+    // serde serializes `()` as JSON null, exactly JS's
+    // `JSON.stringify(null)` shape in the golang body.
+    let payload = match payload {
+        Some(p) => p,
+        None => TransportPayload {
+            p_ty: "()".to_string(),
+            arg: "&()".to_string(),
+        },
+    };
+
+    // R: the scan recorded this site's binding (or its discarded shape).
+    let r_ty = match ctx.transport_site_state(call.span.start) {
+        crate::rust_translator::env::TransportSiteState::Var(var) => {
+            let r = ctx.transport_r_of(&var).ok_or_else(|| {
+                TranslateError::unsupported(
+                    "lib_transport_r_evidence",
+                    format!(
+                        "L{line}: `{name}` site var `{}` has no (owner, var) R evidence \
+                         (multi-source or unrecorded reads)",
+                        var
+                    ),
+                )
+            })?;
+            // The types.rs appendix only emits COMPLETE structs — an
+            // incomplete R fails HERE, at its site, not at the types.rs
+            // append stage. The shared empty-R structs (P3-3c-2) are the
+            // exception: the transport appendix renders them, the
+            // artifact's field tables never carry them.
+            if crate::boundary_sig::boundary_field_table(&r).is_none()
+                && !crate::boundary_sig::is_transport_empty(&r)
+            {
+                return Err(TranslateError::unsupported(
+                    "lib_transport_r_incomplete",
+                    format!("L{line}: `{name}` R struct `{r}` is incomplete in the artifact"),
+                ));
+            }
+            r
+        }
+        crate::rust_translator::env::TransportSiteState::Discarded => {
+            crate::boundary_sig::ensure_transport_empty(&row_js)
+        }
+        crate::rust_translator::env::TransportSiteState::Unknown => {
+            return Err(TranslateError::unsupported(
+                "lib_transport_site_unscanned",
+                format!(
+                    "L{line}: `{name}` site was not recorded by the body scan \
+                     (ternary/closure initializer shape)"
+                ),
+            ));
+        }
+    };
+
+    let mut all_args = parts;
+    all_args.push(payload.arg);
+    let mut call_code = crate::host_table::lib_call(f.rust, &all_args).ok_or_else(|| {
+        TranslateError::unsupported(
+            "lib_transport_call",
+            format!("L{line}: `{name}` is not a lib-layer entry"),
+        )
+    })?;
+    // The turbofish rides the path (the `lib_emit::` prefix rewriter keeps
+    // everything after the fn name, so the marker survives the switch):
+    // `lib_emit::golang::<P, R>(host, name, &payload)`.
+    if let Some(pos) = call_code.find('(') {
+        call_code.insert_str(pos, &format!("::<{}, {}>", payload.p_ty, r_ty));
+    } else {
+        return Err(TranslateError::unsupported(
+            "lib_transport_call",
+            format!("L{line}: `{name}` lib_call shape missing argument list"),
+        ));
+    }
+    // The call rides the try-aware fallible lowering (CalleeErr::Platform
+    // — a transport error is a platform business string the catch reads as
+    // `{"message": ..}`, the same channel the Value-domain predecessor
+    // used): plain `.await?` outside a try, the catch-bound `match` inside.
+    let call_code = fallible_call(ctx, call_code, CalleeErr::PlatformJson);
+    Ok(Some(JsValue::new(call_code, JsType::OptStruct)))
+}
+
+/// P3-3c-2: the transport interceptor for the AWAITED dispatch lane
+/// ([`crate::rust_translator::expr::marshal::translate_await_expr`]'s
+/// `awaited_host_call` arm). The facade's own arm runs under the
+/// `fn_lookup` lane (`lib_facade_call`); both lanes dispatch the same JS
+/// calls, so a flipped row must answer typed in both. `Ok(None)` = the
+/// name is not a flipped transport row (the ordinary Value-domain
+/// marshalling continues).
+pub(crate) fn try_transport_awaited(
+    name: &str,
+    call: &CallExpression,
+    ctx: &RouteCtx,
+    scope: &Scope,
+) -> Result<Option<JsValue>, TranslateError> {
+    use crate::host_table::{Layer, native_fn_by_js};
+    let Some(f) = native_fn_by_js(name) else {
+        return Ok(None);
+    };
+    if f.layer != Layer::Lib || !f.ret_transport {
+        return Ok(None);
+    }
+    lib_transport_call(name, f, call, ctx, scope)
+}
+
+/// One transport payload's monomorphization (see [`lib_transport_call`]).
+struct TransportPayload {
+    p_ty: String,
+    arg: String,
+}
+
+/// The payload slot of a transport row: `null` → the unit, an object
+/// LITERAL → a per-site struct synthesized from the literal's own
+/// translated properties, an IDENTIFIER → the whole-literal local the
+/// decl path claimed as its artifact struct (P3-3c-2). Anything else
+/// (spreads, member chains) fails closed.
+fn transport_payload_arg(
+    row_js: &str,
+    expr: &Expression<'_>,
+    call: &CallExpression,
+    ctx: &RouteCtx,
+    scope: &Scope,
+) -> Result<TransportPayload, TranslateError> {
+    let line = line_of(ctx.source, call.span.start);
+    if matches!(expr, Expression::NullLiteral(_)) {
+        return Ok(TransportPayload {
+            p_ty: "()".to_string(),
+            arg: "&()".to_string(),
+        });
+    }
+    // P3-3c-2 (ident payloads): a plain-identifier payload is the
+    // CLAIM class — the body's own whole-literal local. The decl path
+    // already bound it to its artifact struct (or failed there with a
+    // classified error, which stops translation before this arm ever
+    // runs); here the binding must answer, and its def joins the
+    // transport-def appendix (+ reference closure) once per process.
+    if let Expression::Identifier(ident) = expr {
+        let js = ident.name.as_str();
+        let Some(_row) = ctx.transport_payload_row_of(js) else {
+            return Err(TranslateError::unsupported(
+                "lib_transport_payload_form",
+                format!(
+                    "L{line}: `{row_js}` payload `{js}` was not claimed by the body scan \
+                     (the site shape reaches the payload through a conditional/closure)"
+                ),
+            ));
+        };
+        let Some(crate::rust_translator::env::VarKind::PayloadStruct { name: ps }) =
+            scope.lookup(js)
+        else {
+            return Err(TranslateError::unsupported(
+                "lib_transport_payload_form",
+                format!(
+                    "L{line}: `{row_js}` payload `{js}` is bound as {:?} — its decl \
+                     did not claim the payload struct (whole-literal construction only)",
+                    scope.lookup(js)
+                ),
+            ));
+        };
+        let ps = ps.clone();
+        // Invariant: when the artifact HAS an (owner, var) local, the decl
+        // bound exactly its struct — a divergence is an internal
+        // inconsistency (both resolve through the same installed table),
+        // fail loudly.
+        let owner = ctx.owner_fn.borrow().clone();
+        match crate::boundary_sig::boundary_local_origin(&owner, js) {
+            Some(origin) => {
+                // A plain claim binds exactly the artifact's struct; a
+                // per-binding VIEW (multi-literal: the union struct is two
+                // branches' different endpoints) binds the view name and
+                // records the association — accepted here, evidence checked
+                // against the merged (superset) struct.
+                let view_of = ctx.payload_site_view_of(ps.as_str());
+                if origin.struct_name != ps
+                    && view_of.as_deref() != Some(origin.struct_name.as_str())
+                {
+                    return Err(TranslateError::unsupported(
+                        "lib_transport_payload_evidence",
+                        format!(
+                            "L{line}: `{row_js}` payload `{js}` evidence names {} but the \
+                             binding names {ps}",
+                            origin.struct_name
+                        ),
+                    ));
+                }
+                if crate::boundary_sig::boundary_field_table(&origin.struct_name).is_none() {
+                    return Err(TranslateError::unsupported(
+                        "lib_transport_payload_evidence",
+                        format!(
+                            "L{line}: `{row_js}` payload struct {} is incomplete in the artifact",
+                            origin.struct_name
+                        ),
+                    ));
+                }
+                // A plain claim's def closes over the artifact table; a
+                // registered view already carries its own field map.
+                if origin.struct_name == ps {
+                    register_payload_def_closure(&ps);
+                }
+            }
+            // P3-3c-2 (nested payloads): an owner the artifact never
+            // registered (a nested fn body — the symbol table/inference only
+            // carries top-level fns) has no (owner, var) evidence to match.
+            // The decl claimed the payload from the SAME translation unit's
+            // whole literal and registered the def tree as it built it; the
+            // binding IS the evidence here. A missing registration is the
+            // internal inconsistency (the decl always registers before the
+            // call site sees the binding).
+            None => {
+                if !crate::boundary_sig::transport_payload_registered(&ps) {
+                    return Err(TranslateError::unsupported(
+                        "lib_transport_payload_evidence",
+                        format!(
+                            "L{line}: `{row_js}` payload `{js}` binding names {ps} but no \
+                             scope-literal def was registered for it"
+                        ),
+                    ));
+                }
+            }
+        }
+        return Ok(TransportPayload {
+            p_ty: ps,
+            arg: format!("&{}", ctx.rust_name(js)),
+        });
+    }
+    let Expression::ObjectExpression(obj) = expr else {
+        return Err(TranslateError::unsupported(
+            "lib_transport_payload_form",
+            format!(
+                "L{line}: `{row_js}` payload is not a literal/null/identifier — \
+                 spreads and member chains are not claimable payload shapes"
+            ),
+        ));
+    };
+    // File slug (unique per file, slug-stable) + the row js name + the
+    // call span: unique for the site, deterministic across runs.
+    let p_name = format!(
+        "S_{}_{}_p{}",
+        crate::symbol_table::module_slug(&ctx.rel_path),
+        row_js,
+        call.span.start
+    );
+    let pl = PayloadLit {
+        ctx,
+        scope,
+        row_js,
+        line: line as u32,
+    };
+    let (_fields, literal) = payload_literal_struct(obj, &p_name, &pl)?;
+    Ok(TransportPayload {
+        p_ty: p_name,
+        arg: format!("&{literal}"),
+    })
+}
+
+/// The shared context of one payload-literal synthesis: the row + the
+/// diagnostic line, threaded through the recursion ('src is the ctx's
+/// source-data lifetime, 'b the borrow of ctx/scope itself — RouteCtx is
+/// invariant over 'src, so the two stay separate).
+struct PayloadLit<'src, 'b> {
+    ctx: &'b RouteCtx<'src>,
+    scope: &'b Scope,
+    row_js: &'b str,
+    line: u32,
+}
+
+/// P3-3c-2 (literal payloads, recursive): synthesize one P struct from an
+/// object literal and return its literal expression. Nested object literals
+/// and object-array elements recurse into their OWN structs (registered
+/// under the parent's name + the field ident, span-unique by construction);
+/// every leaf rides the scalar ownership table. The whole tree registers
+/// into the transport-def appendix as it is built.
+fn payload_literal_struct(
+    obj: &oxc::ast::ast::ObjectExpression<'_>,
+    name: &str,
+    pl: &PayloadLit<'_, '_>,
+) -> Result<(std::collections::BTreeMap<String, String>, String), TranslateError> {
+    use oxc::ast::ast::{ObjectPropertyKind, PropertyKey};
+    let PayloadLit { row_js, line, .. } = *pl;
+    let mut fields = std::collections::BTreeMap::new();
+    let mut inits = Vec::new();
+    for prop in obj.properties.iter() {
+        let p = match prop {
+            ObjectPropertyKind::ObjectProperty(p) => p,
+            ObjectPropertyKind::SpreadProperty(_) => {
+                return Err(TranslateError::unsupported(
+                    "lib_transport_payload_form",
+                    format!("L{line}: `{row_js}` payload literal carries a spread"),
+                ));
+            }
+        };
+        let key = match &p.key {
+            PropertyKey::StaticIdentifier(id) => id.name.to_string(),
+            PropertyKey::StringLiteral(s) => s.value.to_string(),
+            PropertyKey::NumericLiteral(n) => n.value.to_string(),
+            _ => {
+                return Err(TranslateError::unsupported(
+                    "lib_transport_payload_form",
+                    format!("L{line}: `{row_js}` payload key is not static"),
+                ));
+            }
+        };
+        // Identical policy to every boundary struct definition (CJK verbatim,
+        // keyword `r#`, sanitize + rename) — and the initializer uses the
+        // SAME ident, so wire key and Rust field stay in lockstep.
+        let (ident, _attrs) = crate::boundary_emit::field_ident(&key);
+        let (ty, code) = payload_literal_field(&p.value, name, &key, &ident, pl)?;
+        fields.insert(key, ty);
+        inits.push(format!("{ident}: {code}"));
+    }
+    crate::boundary_sig::register_transport_payload(name, fields.clone());
+    let literal = format!("{name} {{ {} }}", inits.join(", "));
+    Ok((fields, literal))
+}
+
+/// P3-3c-2 (nested payloads): the scope-literal claim's construction entry —
+/// a whole object literal declared in the CURRENT translation unit whose
+/// owner the artifact never registered (a nested fn body: the symbol table
+/// and the inference both stop at top-level fns). Field typing and the def/// tree come from the shared literal recursion (translate_expr leaves), so
+/// exactly the same fail-closed leaf rules apply as at the inline sites.
+pub(crate) fn payload_literal_from_local(
+    obj: &oxc::ast::ast::ObjectExpression<'_>,
+    struct_name: &str,
+    ctx: &RouteCtx,
+    scope: &Scope,
+    row_js: &str,
+    line: u32,
+) -> Result<String, TranslateError> {
+    let pl = PayloadLit {
+        ctx,
+        scope,
+        row_js,
+        line,
+    };
+    let (_fields, literal) = payload_literal_struct(obj, struct_name, &pl)?;
+    Ok(literal)
+}
+
+/// P3-3c-2 (multi-literal payloads): the per-BINDING view of a merged
+/// `(owner, var)` artifact struct. When the whole-literal claim fails
+/// coverage because the artifact struct is the UNION of several
+/// block-scoped bindings (`let params = {..}` in two branches, feeding
+/// two DIFFERENT endpoints — equal var names never describe one wire),
+/// THIS binding's literal still owns its own keys at the merged table's
+/// tys: fields the literal spells lift exactly like the whole-literal
+/// claim (artifact ty + the json-leaf backstop), fields it does not
+/// spell are absent (the other binding owns them), and a key beyond the
+/// merged union types by the inline-literal rule. The def registers
+/// under the span-unique site name; the emitter's ident arm accepts the
+/// binding through the recorded view association.
+/// spelling (the artifact's `Obj(S_..)` is its own notation —
+/// `owned_rust_ty` is the shared converter).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn payload_literal_site_view(
+    obj: &oxc::ast::ast::ObjectExpression<'_>,
+    merged_name: &str,
+    site_name: &str,
+    completions: &std::collections::BTreeSet<String>,
+    ctx: &RouteCtx,
+    scope: &Scope,
+    row_js: &str,
+    line: u32,
+) -> Result<String, TranslateError> {
+    use oxc::ast::ast::{ObjectPropertyKind, PropertyKey};
+    let Some(merged) = crate::boundary_sig::boundary_field_table(merged_name) else {
+        return Err(TranslateError::unsupported(
+            "payload_evidence_incomplete",
+            format!("struct {merged_name} is not a complete boundary struct"),
+        ));
+    };
+    let pl = PayloadLit {
+        ctx,
+        scope,
+        row_js,
+        line,
+    };
+    let mut fields: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut inits: Vec<String> = Vec::new();
+    for prop in obj.properties.iter() {
+        let p = match prop {
+            ObjectPropertyKind::ObjectProperty(p) => p,
+            ObjectPropertyKind::SpreadProperty(_) => {
+                return Err(TranslateError::unsupported(
+                    "payload_decl_form",
+                    format!("`{site_name}` view literal carries a spread"),
+                ));
+            }
+        };
+        let key = match &p.key {
+            PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
+            PropertyKey::StringLiteral(s) => Some(s.value.to_string()),
+            PropertyKey::NumericLiteral(n) => Some(n.value.to_string()),
+            _ => None,
+        };
+        let Some(key) = key else {
+            return Err(TranslateError::unsupported(
+                "payload_decl_form",
+                format!("`{site_name}` view literal key is not static"),
+            ));
+        };
+        if p.shorthand {
+            return Err(TranslateError::unsupported(
+                "payload_decl_form",
+                format!("`{site_name}` view literal field `{key}` is shorthand"),
+            ));
+        }
+        let (ident, _attrs) = crate::boundary_emit::field_ident(&key);
+        let (ty, code) = match merged.get(&key) {
+            // The merged table's ty is THIS binding's evidence too — the
+            // union's field slot was fed by this very literal's member.
+            // Registered in RUST spelling (the artifact's `Obj(S_..)` is
+            // its own notation — `owned_rust_ty` is the shared converter).
+            Some(field_ty) => {
+                let v = translate_expr(&p.value, ctx, scope)?;
+                let lifted = payload_lift(&p.value, &v, field_ty, site_name, &key, ctx, scope)?;
+                let rust_ty = match crate::boundary_emit::owned_rust_ty(field_ty, site_name) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        return Err(TranslateError::unsupported(
+                            "payload_view_ty",
+                            format!(
+                                "`{site_name}`.{key} field ty `{field_ty}` has no Rust \
+                                 spelling ({})",
+                                e.reason
+                            ),
+                        ));
+                    }
+                };
+                (rust_ty, lifted)
+            }
+            // A key beyond the union: the inline-literal rule (typed by the
+            // value's own translation, same as every inline payload site).
+            None => payload_literal_field(&p.value, site_name, &key, &ident, &pl)?,
+        };
+        fields.insert(key, ty);
+        inits.push(format!("{ident}: {code}"));
+    }
+    // P3-3c-2 (completing writes): the static keys this body writes onto
+    // the payload AFTER the declaration (`sendsms.message = ..`). A write
+    // may be conditional — the value may never land — so a completing
+    // field is Option-wrapped over the merged ty's core (None until the
+    // write runs); its referenced structs join the closure so types.rs
+    // carries their defs.
+    let mut closure_refs: Vec<String> = Vec::new();
+    for key in completions {
+        if fields.contains_key(key) {
+            continue; // the literal initialized it; a later write just lifts
+        }
+        let Some(art_ty) = merged.get(key) else {
+            return Err(TranslateError::unsupported(
+                "payload_completing_write_unknown",
+                format!(
+                    "`{site_name}`.{key} is written after the declaration but the merged \
+                     struct carries no such field (a dynamic-only key)"
+                ),
+            ));
+        };
+        let core_art = art_ty
+            .strip_prefix("Option<")
+            .and_then(|s| s.strip_suffix('>'))
+            .unwrap_or(art_ty.as_str());
+        let rust_core = match crate::boundary_emit::owned_rust_ty(core_art, site_name) {
+            Ok(t) => t,
+            Err(e) => {
+                return Err(TranslateError::unsupported(
+                    "payload_view_ty",
+                    format!(
+                        "`{site_name}`.{key} core ty `{core_art}` has no Rust spelling ({})",
+                        e.reason
+                    ),
+                ));
+            }
+        };
+        let (ident, _attrs) = crate::boundary_emit::field_ident(key);
+        crate::boundary_sig::shape_refs(
+            &crate::boundary_sig::Shape::parse(core_art),
+            &mut closure_refs,
+            "",
+        );
+        fields.insert(key.clone(), format!("Option<{rust_core}>"));
+        inits.push(format!("{ident}: None"));
+    }
+    for r in closure_refs {
+        register_payload_def_closure(&r);
+    }
+    crate::boundary_sig::register_transport_payload(site_name, fields);
+    Ok(format!("{site_name} {{ {} }}", inits.join(", ")))
+}
+
+/// One literal payload field: the leaf type + initializer code. Nested
+/// object literals and arrays synthesize their own shapes — a json-typed
+/// NON-literal leaf (a dynamic read the inference did not type) stays a
+/// classified failure, never a Value bridge.
+fn payload_literal_field(
+    expr: &Expression<'_>,
+    parent_name: &str,
+    key: &str,
+    field_ident: &str,
+    pl: &PayloadLit<'_, '_>,
+) -> Result<(String, String), TranslateError> {
+    let PayloadLit {
+        ctx,
+        scope,
+        row_js,
+        line,
+    } = *pl;
+    // Nested object literal -> its own struct, named after the parent + the
+    // field (`r#` cannot compose into a struct name — strip the prefix;
+    // CJK idents compose verbatim).
+    if let Expression::ObjectExpression(nested) = expr {
+        let nname = format!("{}_{}", parent_name, field_ident.trim_start_matches("r#"));
+        let (_, lit) = payload_literal_struct(nested, &nname, pl)?;
+        return Ok((nname, lit));
+    }
+    // Array literal: string-shaped elements -> Vec<String>; object-literal
+    // elements -> Vec<struct> (every element must key-match — one element
+    // with extra/missing keys is a shape the struct cannot carry); empty ->
+    // Vec<String> (`[]` serializes identically).
+    if let Expression::ArrayExpression(arr) = expr {
+        if arr.elements.is_empty() {
+            return Ok(("Vec<String>".to_string(), "vec![]".to_string()));
+        }
+        if arr.elements.iter().all(|e| {
+            e.as_expression()
+                .is_some_and(|e| matches!(e, Expression::ObjectExpression(_)))
+        }) {
+            let ename = format!(
+                "{}_{}_elem",
+                parent_name,
+                field_ident.trim_start_matches("r#")
+            );
+            // Key-set uniformity: every element must spell the SAME static
+            // keys (a heterogeneous array is a shape one struct cannot
+            // carry — fail closed instead of silently dropping keys).
+            let key_set = |o: &oxc::ast::ast::ObjectExpression<'_>| -> Option<Vec<String>> {
+                let mut ks = Vec::new();
+                for p in o.properties.iter() {
+                    let p = match p {
+                        ObjectPropertyKind::ObjectProperty(p) => p,
+                        ObjectPropertyKind::SpreadProperty(_) => return None,
+                    };
+                    ks.push(match &p.key {
+                        PropertyKey::StaticIdentifier(id) => id.name.to_string(),
+                        PropertyKey::StringLiteral(s) => s.value.to_string(),
+                        PropertyKey::NumericLiteral(n) => n.value.to_string(),
+                        _ => return None,
+                    });
+                }
+                ks.sort();
+                Some(ks)
+            };
+            let mut elems = Vec::new();
+            let mut reference_keys: Option<Vec<String>> = None;
+            for el in arr.elements.iter() {
+                let Some(Expression::ObjectExpression(o)) = el.as_expression() else {
+                    unreachable!("element census checked object literals");
+                };
+                let ks = key_set(o).ok_or_else(|| {
+                    TranslateError::unsupported(
+                        "lib_transport_payload_field",
+                        format!(
+                            "L{line}: `{row_js}` payload field `{key}` array element \
+                             carries a spread or computed key"
+                        ),
+                    )
+                })?;
+                match &reference_keys {
+                    None => reference_keys = Some(ks),
+                    Some(want) if *want == ks => {}
+                    Some(_) => {
+                        return Err(TranslateError::unsupported(
+                            "lib_transport_payload_field",
+                            format!(
+                                "L{line}: `{row_js}` payload field `{key}` array elements \
+                                 disagree on their key sets — one struct cannot carry the array"
+                            ),
+                        ));
+                    }
+                }
+                let (_, lit) = payload_literal_struct(o, &ename, pl)?;
+                // The shared element struct registered first-wins: a second
+                // element with the same keys produces the same def.
+                elems.push(lit);
+            }
+            return Ok((
+                format!("Vec<{ename}>"),
+                format!("vec![{}]", elems.join(", ")),
+            ));
+        }
+        // String-shaped elements (Str / OptStr): Vec<String>. The per-
+        // element translate below is the single source — a census that
+        // swallowed errors would let a failing element slide into the
+        // mixed-shape error instead of its real cause.
+        let mut elems = Vec::new();
+        for el in arr.elements.iter() {
+            let Some(el) = el.as_expression() else {
+                return Err(TranslateError::unsupported(
+                    "lib_transport_payload_field",
+                    format!("L{line}: `{row_js}` payload field `{key}` array carries a spread"),
+                ));
+            };
+            let v = translate_expr(el, ctx, scope)?;
+            let code = match v.ty {
+                JsType::Str => format!("({}).to_string()", v.code),
+                JsType::OptStr => format!("({}).unwrap_or_default()", v.code),
+                other => {
+                    return Err(TranslateError::unsupported(
+                        "lib_transport_payload_field",
+                        format!(
+                            "L{line}: `{row_js}` payload field `{key}` array element is {} \
+                             — string-shaped and uniform-object arrays are the supported \
+                             elements",
+                            other.name()
+                        ),
+                    ));
+                }
+            };
+            elems.push(code);
+        }
+        return Ok((
+            "Vec<String>".to_string(),
+            format!("vec![{}]", elems.join(", ")),
+        ));
+    }
+    // Scalar leaf: the same ownership table as always.
+    let v = translate_expr(expr, ctx, scope)?;
+    match &v.ty {
+        JsType::OptStr => Ok((
+            "Option<String>".to_string(),
+            format!("({}).clone()", v.code),
+        )),
+        JsType::Str => Ok(("String".to_string(), format!("({}).to_string()", v.code))),
+        JsType::Num => Ok(("i64".to_string(), unwrap_arg_parens(&v.code).to_string())),
+        JsType::OptNum => Ok(("Option<i64>".to_string(), format!("({}).clone()", v.code))),
+        JsType::Bool => Ok(("bool".to_string(), unwrap_arg_parens(&v.code).to_string())),
+        JsType::Float => Ok(("f64".to_string(), unwrap_arg_parens(&v.code).to_string())),
+        other => {
+            // P3-3c-2 (ident-leaf authority): an identifier whose artifact
+            // local carries a scalar-family ty answers with THAT ty — the
+            // inference's judgement of this very expression, the same
+            // 12/N whole-literal rule extended to the inline table (no
+            // merged field record exists to consult here). The guards ride
+            // `lift_json_leaf` verbatim: a POSITIVE incompatible kind (an
+            // array against text) is a divergence and stays closed.
+            if let Expression::Identifier(id) = expr {
+                let owner = ctx.owner_fn.borrow().clone();
+                if let Some(local_ty) =
+                    crate::boundary_sig::boundary_local_ty(&owner, id.name.as_str())
+                {
+                    let shape = crate::boundary_sig::Shape::parse(&local_ty);
+                    let core_scalar = matches!(
+                        &shape,
+                        crate::boundary_sig::Shape::Scalar(_)
+                            | crate::boundary_sig::Shape::Opt(_)
+                            | crate::boundary_sig::Shape::Arr(_)
+                    );
+                    if core_scalar {
+                        let code =
+                            lift_json_leaf(expr, &v, &shape, &local_ty, parent_name, key, ctx)?;
+                        return Ok((local_ty, code));
+                    }
+                }
+            }
+            Err(TranslateError::unsupported(
+                "lib_transport_payload_field",
+                format!(
+                    "L{line}: `{row_js}` payload field `{key}` is a non-literal {other} — the \
+                     inference has no shape for it (a dynamic read or container local)",
+                    other = other.name()
+                ),
+            ))
+        }
+    }
+}
+
+/// P3-3c-2 (ident payloads): the construction evidence of a payload local —
+/// the artifact's `(owner, var)` local must be a NON-Option `Obj(S_..)`
+/// tagged `literal:object` whose struct is COMPLETE. Every other shape is a
+/// classified rejection (the flip's iteration classes: conditional
+/// construction, helper builders, incomplete fields), never a Value bridge.
+pub(crate) fn payload_claim_struct(name: &str, ctx: &RouteCtx) -> Result<String, TranslateError> {
+    let owner = ctx.owner_fn.borrow().clone();
+    let Some(origin) = crate::boundary_sig::boundary_local_origin(&owner, name) else {
+        return Err(TranslateError::unsupported(
+            "payload_evidence",
+            format!(
+                "`{name}` has no (owner, var) artifact local — not an Obj-typed \
+                 construction under `{owner}`"
+            ),
+        ));
+    };
+    if origin.source != "literal:object" {
+        return Err(TranslateError::unsupported(
+            "payload_evidence",
+            format!(
+                "`{name}` is `{}`-constructed{} — only whole object \
+                 literals are claimable",
+                origin.source,
+                // (the parenthesized words keep this off the emitter-ledger
+                // arm scanner: bare-ident string literals at line starts
+                // read as dispatch arms there)
+                if origin.optional {
+                    " (an Option-typed, conditionally-built local)"
+                } else {
+                    " (a non-literal builder)"
+                }
+            ),
+        ));
+    }
+    if crate::boundary_sig::boundary_field_table(&origin.struct_name).is_none() {
+        return Err(TranslateError::unsupported(
+            "payload_evidence_incomplete",
+            format!(
+                "`{name}` struct {} is incomplete in the artifact (un-typed fields)",
+                origin.struct_name
+            ),
+        ));
+    }
+    Ok(origin.struct_name)
+}
+
+/// P3-3c-2 (ident payloads): the DECL side of the claim — translate the
+/// payload local's own object literal AS the artifact struct's literal.
+/// Whole-literal construction only: the literal's keys must cover the
+/// struct's field set exactly (missing = a completing write the claim
+/// cannot type; extra = a key the struct does not carry), every value
+/// lifts into its field's Rust type (scalar via the shared lift primitive,
+/// nested object literals recurse, `Vec<String>` from string-literal
+/// arrays). Any divergence is a classified error, never a Value fallback.
+pub(crate) fn payload_struct_literal(
+    obj: &oxc::ast::ast::ObjectExpression<'_>,
+    struct_name: &str,
+    ctx: &RouteCtx,
+    scope: &Scope,
+) -> Result<String, TranslateError> {
+    use oxc::ast::ast::{ObjectPropertyKind, PropertyKey};
+    let Some(fields) = crate::boundary_sig::boundary_field_table(struct_name) else {
+        return Err(TranslateError::unsupported(
+            "payload_evidence_incomplete",
+            format!("struct {struct_name} is not a complete boundary struct"),
+        ));
+    };
+    // The literal's properties: plain, statically-keyed, no shorthand.
+    let mut props: Vec<(&oxc::ast::ast::ObjectProperty<'_>, String)> = Vec::new();
+    for p in obj.properties.iter() {
+        let p = match p {
+            ObjectPropertyKind::ObjectProperty(p) => p,
+            ObjectPropertyKind::SpreadProperty(_) => {
+                return Err(TranslateError::unsupported(
+                    "payload_decl_form",
+                    format!("`{struct_name}` literal carries a spread"),
+                ));
+            }
+        };
+        let key = match &p.key {
+            PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
+            PropertyKey::StringLiteral(s) => Some(s.value.to_string()),
+            PropertyKey::NumericLiteral(n) => Some(n.value.to_string()),
+            _ => None,
+        };
+        let Some(key) = key else {
+            return Err(TranslateError::unsupported(
+                "payload_decl_form",
+                format!("`{struct_name}` literal key is not static"),
+            ));
+        };
+        if p.shorthand {
+            return Err(TranslateError::unsupported(
+                "payload_decl_form",
+                format!("`{struct_name}` literal field `{key}` is shorthand"),
+            ));
+        }
+        props.push((p, key));
+    }
+    // Coverage, both directions.
+    let mut missing: Vec<&String> = Vec::new();
+    for key in fields.keys() {
+        if !props.iter().any(|(_, k)| k == key) {
+            missing.push(key);
+        }
+    }
+    let mut extra: Vec<&String> = Vec::new();
+    for (_, k) in &props {
+        if !fields.contains_key(k) {
+            extra.push(k);
+        }
+    }
+    if !missing.is_empty() || !extra.is_empty() {
+        return Err(TranslateError::unsupported(
+            "payload_decl_coverage",
+            format!(
+                "`{struct_name}` whole-literal claim failed — missing: {}, extra: {} \
+                 (a completing write or a key beyond the struct is the iteration class)",
+                missing
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                extra
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    }
+    // Per field: lift the property value into the field's Rust type.
+    let mut parts: Vec<String> = Vec::with_capacity(fields.len());
+    for (key, field_ty) in &fields {
+        let (ident, _) = crate::boundary_emit::field_ident(key);
+        let (p, _) = props
+            .iter()
+            .find(|(_, k)| k == key)
+            .expect("coverage checked above");
+        let v = translate_expr(&p.value, ctx, scope)?;
+        let lifted = payload_lift(&p.value, &v, field_ty, struct_name, key, ctx, scope)?;
+        parts.push(format!("{ident}: {lifted}"));
+    }
+    Ok(format!(
+        "{struct_name} {{\n        {}\n    }}",
+        parts.join(",\n        ")
+    ))
+}
+
+/// One payload field's value: nested object literals recurse into their
+/// inner struct (`Obj(S_n)` / `Option<Obj(S_n)>>`); string arrays build a
+/// `Vec<String>`; scalars ride the shared lift primitive.
+pub(crate) fn payload_lift(
+    expr: &Expression<'_>,
+    v: &JsValue,
+    field_ty: &str,
+    for_struct: &str,
+    key: &str,
+    ctx: &RouteCtx,
+    scope: &Scope,
+) -> Result<String, TranslateError> {
+    use crate::boundary_sig::{ScalarKind, Shape};
+    let shape = Shape::parse(field_ty);
+    let lifted = match (&shape, expr) {
+        (Shape::Struct(inner), Expression::ObjectExpression(nested)) => {
+            Some(payload_struct_literal(nested, inner, ctx, scope)?)
+        }
+        (Shape::Opt(inner), Expression::ObjectExpression(nested))
+            if matches!(**inner, Shape::Struct(_)) =>
+        {
+            let Shape::Struct(inner) = &**inner else {
+                unreachable!("guard above")
+            };
+            Some(format!(
+                "Some({})",
+                payload_struct_literal(nested, inner, ctx, scope)?
+            ))
+        }
+        (Shape::Arr(inner), Expression::ArrayExpression(arr))
+            if matches!(**inner, Shape::Scalar(ScalarKind::Str)) =>
+        {
+            let mut elems = Vec::with_capacity(arr.elements.len());
+            for el in arr.elements.iter() {
+                let Some(el) = el.as_expression() else {
+                    return Err(TranslateError::unsupported(
+                        "payload_field_lift",
+                        format!("`{for_struct}`.{key} array carries a spread"),
+                    ));
+                };
+                let ev = translate_expr(el, ctx, scope)?;
+                match ev.ty {
+                    JsType::Str => elems.push(format!("{}.to_string()", ev.code)),
+                    JsType::OptStr => elems.push(format!("{}.unwrap_or_default()", ev.code)),
+                    other => {
+                        return Err(TranslateError::unsupported(
+                            "payload_field_lift",
+                            format!(
+                                "`{for_struct}`.{key} element is {} — Vec<String> from \
+                                 string-shaped elements only",
+                                other.name()
+                            ),
+                        ));
+                    }
+                }
+            }
+            Some(format!("vec![{}]", elems.join(", ")))
+        }
+        // Option-wrapped string array: `Vec<String>` inside Option.
+        (Shape::Opt(inner), Expression::ArrayExpression(arr))
+            if matches!(**inner, Shape::Arr(ref le)
+                if matches!(**le, Shape::Scalar(ScalarKind::Str))) =>
+        {
+            Some(format!(
+                "Some({})",
+                el_arr_lift(arr, for_struct, key, ctx, scope)?
+            ))
+        }
+        _ => None,
+    };
+    if let Some(code) = lifted {
+        return Ok(code);
+    }
+    // Scalar fields: the same ownership table as the per-site P literal
+    // path (`transport_payload_arg`) — a `Str` JsValue may be a BARE
+    // `&str` literal (`"09"`), so a String field always `.to_string()`s.
+    let ok = match (&shape, &v.ty) {
+        (Shape::Scalar(ScalarKind::Str), JsType::Str) => Some(format!("({}).to_string()", v.code)),
+        (Shape::Scalar(ScalarKind::Str), JsType::OptStr) => {
+            Some(format!("({}).unwrap_or_default()", v.code))
+        }
+        (Shape::Opt(inner), JsType::Str) if matches!(**inner, Shape::Scalar(ScalarKind::Str)) => {
+            Some(format!("Some(({}).to_string())", v.code))
+        }
+        (Shape::Opt(inner), JsType::OptStr)
+            if matches!(**inner, Shape::Scalar(ScalarKind::Str)) =>
+        {
+            Some(format!("({}).clone()", v.code))
+        }
+        (Shape::Scalar(ScalarKind::I64), JsType::Num) => Some(v.code.clone()),
+        (Shape::Scalar(ScalarKind::I64), JsType::OptNum) => {
+            Some(format!("({}).unwrap_or(0)", v.code))
+        }
+        (Shape::Opt(inner), JsType::Num) if matches!(**inner, Shape::Scalar(ScalarKind::I64)) => {
+            Some(format!("Some({})", v.code))
+        }
+        (Shape::Opt(inner), JsType::OptNum)
+            if matches!(**inner, Shape::Scalar(ScalarKind::I64)) =>
+        {
+            Some(format!("({}).clone()", v.code))
+        }
+        (Shape::Scalar(ScalarKind::F64), JsType::Float) => Some(v.code.clone()),
+        (Shape::Scalar(ScalarKind::Bool), JsType::Bool) => Some(v.code.clone()),
+        _ => None,
+    };
+    if let Some(code) = ok {
+        return Ok(code);
+    }
+    lift_json_leaf(expr, v, &shape, field_ty, for_struct, key, ctx)
+}
+
+/// P3-3c-2 (json-leaf backstop): the whole-literal CLAIM already proved
+/// the artifact struct complete, and every field's ty IS the inference's
+/// judgement of this very expression — `bind_literal_fields` flows the
+/// literal value into the field, one-way. When the translate side still
+/// carries the value as a json local or computed expr (a helper-ret id,
+/// a const-map dynamic read) the scalar table refuses not because the
+/// corpus lacks the shape but because the translate side never
+/// re-derived it: extract the typed leaf from the emitted Value under
+/// the artifact's authority.
+///
+/// Two classes stay closed. An identifier whose artifact local records
+/// a POSITIVE incompatible kind is a divergence (the field's ty did not
+/// come from this value — ascribing the field's scalar to it would be a
+/// guess). And a `Vec<Value>` against a scalar field (routes/69: an
+/// array payload against the weak-string default's `Option<String>`) is
+/// an array/text mismatch — `as_str()` would null every element, a
+/// silent wire corruption.
+fn lift_json_leaf(
+    expr: &Expression<'_>,
+    v: &JsValue,
+    shape: &crate::boundary_sig::Shape,
+    field_ty: &str,
+    for_struct: &str,
+    key: &str,
+    ctx: &RouteCtx,
+) -> Result<String, TranslateError> {
+    use crate::boundary_sig::{ScalarKind, Shape};
+    let closed = |detail: String| Err(TranslateError::unsupported("payload_field_lift", detail));
+
+    // Identifier cross-check: prove the artifact's own record of this
+    // local agrees with the field (either side may carry the Option).
+    if let Expression::Identifier(id) = expr {
+        let owner = ctx.owner_fn.borrow().clone();
+        if let Some(local_ty) = crate::boundary_sig::boundary_local_ty(&owner, id.name.as_str()) {
+            let local = Shape::parse(&local_ty);
+            if !core_kinds_agree(shape, &local) {
+                return closed(format!(
+                    "`{for_struct}`.{key} value `{}` is `{local_ty}` in the artifact but \
+                     the field says `{field_ty}` — a divergence stays closed",
+                    id.name.as_str()
+                ));
+            }
+        }
+    }
+
+    let c = format!("({})", unwrap_outer_parens(&v.code));
+    let out = match (shape, &v.ty) {
+        (Shape::Scalar(ScalarKind::Str), JsType::Json) => {
+            format!("{c}.as_str().unwrap_or_default().to_string()")
+        }
+        (Shape::Opt(inner), JsType::Json) if matches!(**inner, Shape::Scalar(ScalarKind::Str)) => {
+            format!("{c}.as_str().map(str::to_string)")
+        }
+        (Shape::Scalar(ScalarKind::I64), JsType::Json) => format!("{c}.as_i64().unwrap_or(0)"),
+        (Shape::Opt(inner), JsType::Json) if matches!(**inner, Shape::Scalar(ScalarKind::I64)) => {
+            format!("{c}.as_i64()")
+        }
+        (Shape::Scalar(ScalarKind::F64), JsType::Json) => format!("{c}.as_f64().unwrap_or(0.0)"),
+        (Shape::Opt(inner), JsType::Json) if matches!(**inner, Shape::Scalar(ScalarKind::F64)) => {
+            format!("{c}.as_f64()")
+        }
+        (Shape::Scalar(ScalarKind::Bool), JsType::Json) => {
+            format!("{c}.as_bool().unwrap_or(false)")
+        }
+        (Shape::Opt(inner), JsType::Json) if matches!(**inner, Shape::Scalar(ScalarKind::Bool)) => {
+            format!("{c}.as_bool()")
+        }
+        // A Vec<Value> local feeding a string-array field: element-wise
+        // extraction (a stray non-string drops — the displayable-text
+        // convention).
+        (Shape::Arr(inner), JsType::JsonVec)
+            if matches!(**inner, Shape::Scalar(ScalarKind::Str)) =>
+        {
+            format!(
+                "{c}.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<String>>()"
+            )
+        }
+        (Shape::Opt(inner), JsType::JsonVec)
+            if matches!(
+                **inner,
+                Shape::Arr(ref le) if matches!(**le, Shape::Scalar(ScalarKind::Str))
+            ) =>
+        {
+            format!(
+                "Some({c}.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<String>>())"
+            )
+        }
+        _ => {
+            return closed(format!(
+                "`{for_struct}`.{key} value is {} — not liftable into {field_ty}",
+                v.ty.name()
+            ));
+        }
+    };
+    Ok(out)
+}
+
+/// Two shapes agree for the json-leaf backstop when their Option-stripped
+/// cores are the same scalar family (either side may carry the Option) or
+/// both arrays. Everything else — an array against a scalar, a struct
+/// against text — is a divergence.
+fn core_kinds_agree(a: &crate::boundary_sig::Shape, b: &crate::boundary_sig::Shape) -> bool {
+    use crate::boundary_sig::Shape;
+    let mut a = a;
+    while let Shape::Opt(inner) = a {
+        a = inner;
+    }
+    let mut b = b;
+    while let Shape::Opt(inner) = b {
+        b = inner;
+    }
+    match (a, b) {
+        (Shape::Scalar(x), Shape::Scalar(y)) => x == y,
+        (Shape::Arr(_), Shape::Arr(_)) => true,
+        _ => false,
+    }
+}
+
+/// `vec![<string elements>]` for an array literal (shared by the bare and
+/// Option-wrapped Vec<String> payload arms).
+fn el_arr_lift(
+    arr: &oxc::ast::ast::ArrayExpression<'_>,
+    for_struct: &str,
+    key: &str,
+    ctx: &RouteCtx,
+    scope: &Scope,
+) -> Result<String, TranslateError> {
+    let mut elems = Vec::with_capacity(arr.elements.len());
+    for el in arr.elements.iter() {
+        let Some(el) = el.as_expression() else {
+            return Err(TranslateError::unsupported(
+                "payload_field_lift",
+                format!("`{for_struct}`.{key} array carries a spread"),
+            ));
+        };
+        let ev = translate_expr(el, ctx, scope)?;
+        match ev.ty {
+            JsType::Str => elems.push(format!("{}.to_string()", ev.code)),
+            JsType::OptStr => elems.push(format!("{}.unwrap_or_default()", ev.code)),
+            other => {
+                return Err(TranslateError::unsupported(
+                    "payload_field_lift",
+                    format!(
+                        "`{for_struct}`.{key} element is {} — Vec<String> from string-shaped \
+                         elements only",
+                        other.name()
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(format!("vec![{}]", elems.join(", ")))
+}
+
+/// P3-3c-2 (ident payloads): register the claim's struct definition (and
+/// everything it references, transitively) into the transport-def appendix
+/// — the per-site P structs rendered into types.rs at the end of codegen.
+/// The tables are the artifact's own (installed process-wide), mapped to
+/// Rust field types by the shared definition emitter. First registration
+/// wins; a struct also defined by the projection layer (an inference-reused
+/// facet) is skipped at render time by the types.rs `already` set.
+pub(crate) fn register_payload_def_closure(struct_name: &str) {
+    fn go(name: &str, visited: &mut Vec<String>) {
+        if visited.iter().any(|v| v == name) {
+            return;
+        }
+        visited.push(name.to_string());
+        let Some(fields) = crate::boundary_sig::boundary_field_table(name) else {
+            return;
+        };
+        let mut rust_fields = std::collections::BTreeMap::new();
+        let mut refs = Vec::new();
+        for (k, ty) in &fields {
+            if let Ok(t) = crate::boundary_emit::owned_rust_ty(ty, name) {
+                rust_fields.insert(k.clone(), t);
+            }
+            crate::boundary_sig::shape_refs(&crate::boundary_sig::Shape::parse(ty), &mut refs, "");
+        }
+        crate::boundary_sig::register_transport_payload(name, rust_fields);
+        // A complete table's references are complete too (the recursive
+        // demotion guarantees it); walk them in table order.
+        let mut ordered: Vec<String> = refs;
+        ordered.sort();
+        ordered.dedup();
+        for r in ordered {
+            go(&r, visited);
+        }
+    }
+    let mut visited = Vec::new();
+    go(struct_name, &mut visited);
+}
+
 fn lib_facade_call(
     name: &str,
     call: &CallExpression,
@@ -234,6 +1456,12 @@ fn lib_facade_call(
     };
     if f.layer != Layer::Lib {
         return Ok(None);
+    }
+    // P3-3c-2: a transport row (`<P: Serialize, R: DeserializeOwned>`)
+    // monomorphizes at EVERY call site — its own arm, before the ordinary
+    // marshalling (a `GenSer` payload position has no Value form).
+    if f.ret_transport {
+        return lib_transport_call(name, f, call, ctx, scope);
     }
     let mut parts = Vec::with_capacity(call.arguments.len());
     for (i, a) in call.arguments.iter().enumerate() {
@@ -286,22 +1514,39 @@ fn lib_facade_call(
             // Numeric params cross by VALUE (`seconds: i64`). The marshal
             // tag says how the JS side expresses it (a plain number or the
             // optional-absent sentinel), not that it should be JSON-wrapped.
-            Some(Arg::Num) | Some(Arg::OptNum) => match v.ty {
-                // Call-argument slot: a self-parenthesized binary
-                // (`(day(now, 0) + 1)`) drops its needless layer.
-                JsType::Num => unwrap_arg_parens(&v.code).to_string(),
-                JsType::OptNum => format!("{}.unwrap_or(0)", method_recv(&v.code)),
-                other => {
-                    return Err(TranslateError::unsupported(
-                        "lib_facade_arg_type",
-                        format!(
-                            "L{}: `{name}` arg {i} is {}, a number is marshalled",
-                            line_of(ctx.source, call.span.start),
-                            other.name()
-                        ),
-                    ));
+            // 4b: an `Option<i64>` sig param (R46-derived lib sig) takes the
+            // value WRAPPED — the unwrap_or(0) default applies inside.
+            Some(Arg::Num) | Some(Arg::OptNum) => {
+                let want_opt = matches!(f.args.get(i), Some(Arg::OptNum))
+                    && f.param_opt.get(i).copied().unwrap_or(false);
+                let inner = match v.ty {
+                    // Call-argument slot: a self-parenthesized binary
+                    // (`(day(now, 0) + 1)`) drops its needless layer.
+                    JsType::Num => unwrap_arg_parens(&v.code).to_string(),
+                    JsType::OptNum => {
+                        if want_opt {
+                            v.code.trim().to_string()
+                        } else {
+                            format!("{}.unwrap_or(0)", method_recv(&v.code))
+                        }
+                    }
+                    other => {
+                        return Err(TranslateError::unsupported(
+                            "lib_facade_arg_type",
+                            format!(
+                                "L{}: `{name}` arg {i} is {}, a number is marshalled",
+                                line_of(ctx.source, call.span.start),
+                                other.name()
+                            ),
+                        ));
+                    }
+                };
+                if want_opt {
+                    format!("Some({inner})")
+                } else {
+                    inner
                 }
-            },
+            }
             // N25: f64 params — i64 locals cast, floats pass through. The
             // cast binds tighter than any operator, so the cast value
             // needs its own layer only when it is an if/match/block.
@@ -357,15 +1602,129 @@ fn lib_facade_call(
                     unwrap_arg_parens(&v.to_json_value()).to_string()
                 }
             }
+            // S3d pilot: a flipped struct param. The js argument renders to
+            // its owned Value form first (the same materialization the
+            // JsonOwned arm uses; the route `extra` Value local borrows
+            // directly), then deserializes with the all-Option default —
+            // a wrong-shape argument reads as an all-None struct, exactly
+            // what JS member reads on a non-object yield (undefined ->
+            // each guard's fallback).
+            Some(Arg::StructRef) => {
+                let Some(s) = f
+                    .param_structs
+                    .iter()
+                    .find(|(idx, _)| *idx == i)
+                    .map(|(_, s)| *s)
+                    .filter(|s| !s.is_empty())
+                else {
+                    return Err(TranslateError::unsupported(
+                        "lib_facade_param_struct",
+                        format!(
+                            "L{}: `{name}` arg {i} is a StructRef slot with no struct name — \
+                             an internal inconsistency (the row's param_structs list is \
+                             index-aligned to its args)",
+                            line_of(ctx.source, call.span.start),
+                        ),
+                    ));
+                };
+                let owned = match expr {
+                    // The route `extra` binding is a plain Value local typed
+                    // Any by the identifier path (P2-d's opaque law);
+                    // to_json_value would silently Null it — clone the
+                    // local's own value.
+                    Expression::Identifier(id)
+                        if matches!(scope.lookup(id.name.as_str()), Some(VarKind::Extra)) =>
+                    {
+                        format!("{}.clone()", ctx.rust_name(id.name.as_str()))
+                    }
+                    _ => v.to_json_value(),
+                };
+                format!(
+                    "&serde_json::from_value::<{s}>({}).unwrap_or_default()",
+                    unwrap_arg_parens(&owned)
+                )
+            }
             _ => {
-                if v.ty == JsType::Json {
+                // JsonProj/JsonRef-shaped params cross by reference. P0-4a:
+                // an `Option<&serde_json::Value>` sig param (filterParams
+                // `obj`, the R46-style Option shell on a Json arg) takes the
+                // reference WRAPPED in Some(..) — same contract as the
+                // OptNum wrap above.
+                let base = if v.ty == JsType::Json {
                     format!("&{}", method_recv(&v.code))
+                } else if let Expression::Identifier(id) = expr {
+                    // P0-4b: a bare PROJECTION reference (`order` passed
+                    // whole into sampleAIOfferList, routes/4) is typed Any
+                    // by the identifier path (the bare-projection-is-opaque
+                    // M1 law) — `to_json_value` would collapse it to Null
+                    // and silently drop the struct. Serialize at the
+                    // boundary instead, the same conversion the helper
+                    // dispatch args (`to_value(&order)`) use.
+                    if matches!(
+                        scope.lookup(id.name.as_str()),
+                        Some(VarKind::Projection { .. })
+                    ) {
+                        // `&{order}`: the struct local stays live after the
+                        // call (later member reads) — to_value takes it by
+                        // reference, the same shape the helper dispatch
+                        // args use.
+                        format!(
+                            "&serde_json::to_value(&{}).unwrap_or(serde_json::Value::Null)",
+                            ctx.rust_name(id.name.as_str())
+                        )
+                    } else if matches!(scope.lookup(id.name.as_str()), Some(VarKind::Extra)) {
+                        // P2-d: the route `extra` binding is a plain
+                        // `serde_json::Value` local (`from_str(_extra)`);
+                        // the bare identifier is typed Any (the same opaque
+                        // law as above), so `to_json_value` would pass Null
+                        // and silently drop the payload. Borrow the local
+                        // directly — the by-reference Value form the sig
+                        // asks for.
+                        format!("&{}", ctx.rust_name(id.name.as_str()))
+                    } else {
+                        format!("&{}", method_recv(&v.to_json_value()))
+                    }
                 } else {
                     format!("&{}", method_recv(&v.to_json_value()))
+                };
+                if f.param_opt.get(i).copied().unwrap_or(false) {
+                    format!("Some({base})")
+                } else {
+                    base
                 }
             }
         };
         parts.push(code);
+    }
+    // P0-3: a JS call site that OMITS trailing lib-fn params
+    // (`await getAIOfferList(code, order)` — ai_offer_list.js drops
+    // `productAicode`; routes/118 `getAIOfferList(code)` drops `order`
+    // too, and ai.js's body then falls back through `order || await
+    // load(..)`). The carriers are the falsy zero values of the slot's
+    // OWN type: "" for a Str slot (the body's `x || fallback` guards
+    // treat "" and undefined identically) and `Value::Null` for the
+    // by-reference Value slots (undefined's Value carrying — the same
+    // convention the OptJson binding materialization established in
+    // P0-4a). The TEXT-bus slots (JsonLit/Json — `&str` holding
+    // serialized JSON) have no honest static spelling of "absent" —
+    // fail-closed rather than guessed.
+    while parts.len() < f.args.len() {
+        match f.args[parts.len()] {
+            Arg::Str | Arg::OptStr => parts.push("\"\"".to_string()),
+            Arg::JsonRef | Arg::JsonProj => parts.push("&serde_json::Value::Null".to_string()),
+            Arg::JsonOwned => parts.push("serde_json::Value::Null".to_string()),
+            other => {
+                return Err(TranslateError::unsupported(
+                    "lib_facade_omitted_arg",
+                    format!(
+                        "L{}: `{name}` omits trailing param {} (an {:?} slot); only Str (\"\") and by-ref Value (Null) slots carry the JS omitted-argument falsy default",
+                        line_of(ctx.source, call.span.start),
+                        parts.len(),
+                        other,
+                    ),
+                ));
+            }
+        }
     }
     let call_code = crate::host_table::lib_call(f.rust, &parts).ok_or_else(|| {
         TranslateError::unsupported(
@@ -381,6 +1740,23 @@ fn lib_facade_call(
     } else {
         call_code
     };
+    // P3-3b: a boundary-struct ret row answers `Option<S_..>` — the value
+    // crosses TYPED; the binding (decl/assign) declares the boundary slot
+    // and every field consumer reads through the BoundaryStruct chain arm.
+    // A future-position call (a bare future feeding Promise.all) has no
+    // resolved value in hand — fail closed until a corpus site needs it.
+    if !f.ret_boundary_struct.is_empty() {
+        if f.r#async && !ctx.future_position.get() {
+            return Ok(Some(JsValue::new(call_code, JsType::OptStruct)));
+        }
+        return Err(TranslateError::unsupported(
+            "lib_facade_boundary_future",
+            format!(
+                "L{}: `{name}` boundary-struct return in future position",
+                line_of(ctx.source, call.span.start)
+            ),
+        ));
+    }
     let ty = match f.ret {
         Ret::Bool => JsType::Bool,
         Ret::Num => JsType::Num,
@@ -388,6 +1764,14 @@ fn lib_facade_call(
         Ret::OptStr => JsType::OptStr,
         Ret::Json => JsType::Json,
         Ret::VecStr => JsType::VecStr,
+        // P0-4b: `Option<Vec<String>>` — the binding lowers to the
+        // OptStrArr local kind, so `x?.length` / `(x || []).includes(s)`
+        // consumers read it null-safely (routes/4 aiOfferList?.length).
+        Ret::OptVecStr => JsType::OptStrArr,
+        // S1b: an optional number (`Option<i64>`, JSDoc `number|null`) —
+        // the binding declares a VarKind::OptNum local and `.map_or` /
+        // `unwrap_or` consumers read it null-safely, same as OptStr.
+        Ret::OptNum => JsType::OptNum,
         // A `Result<(), String>` lib fn (config ret_from_sig maps the `()`
         // payload to Unit — updateRealPullTime / updateOrderPushAi).
         // Falling to Json made the await-statement sink emit
@@ -898,10 +2282,19 @@ pub(crate) fn vec_index_access_str(index: &str) -> String {
 /// census 113 are all bare calls). Every other fragment keeps today's
 /// exact `Ok(..)` wrap. (A mismatch would be a compile error the
 /// census errors==250 gate catches.)
-pub(crate) fn ok_or_passthrough(frag: &str) -> String {
+pub(crate) fn ok_or_passthrough(frag: &str, js_err: bool) -> String {
     let t = frag.trim();
     if is_bare_await_call(t) {
-        t[..t.len() - 1].to_string()
+        let passthrough = t[..t.len() - 1].to_string();
+        if js_err {
+            // M3 tail: the stripped `?` WAS the channel converter; reinstall
+            // it as a map_err so a String-channel callee (host/layer call)
+            // lands in the fn's JsError tail. A callee already on JsError
+            // converts by identity (`From<T> for T`).
+            format!("{passthrough}.map_err(js2rust_bridge::JsError::from)")
+        } else {
+            passthrough
+        }
     } else {
         format!("Ok({frag})")
     }
@@ -1289,8 +2682,12 @@ pub fn translate_expr<'a>(
     scope: &Scope,
 ) -> Result<JsValue, TranslateError> {
     match expr {
-        Expression::StringLiteral(lit) => Ok(JsValue::str_lit(&lit.value)),
+        Expression::StringLiteral(lit) => {
+            crate::rule_hits::hit("X1");
+            Ok(JsValue::str_lit(&lit.value))
+        }
         Expression::NumericLiteral(lit) => {
+            crate::rule_hits::hit("X1");
             // JS numeric literal: an integer literal binds i64 (Num); a
             // float literal (contains `.` or exponent) binds f64 (Float)
             // so fractions survive arithmetic and toString. The raw source
@@ -1304,7 +2701,10 @@ pub fn translate_expr<'a>(
                 Ok(JsValue::num(n))
             }
         }
-        Expression::BooleanLiteral(lit) => Ok(JsValue::new(lit.value.to_string(), JsType::Bool)),
+        Expression::BooleanLiteral(lit) => {
+            crate::rule_hits::hit("X1");
+            Ok(JsValue::new(lit.value.to_string(), JsType::Bool))
+        }
         // JS `null` / `undefined`: the `None` Any-value. strict_eq maps the
         // option-compare arms to `is_none()`; a JS `x === null` where `x` is a
         // non-nullable scalar is always false (see the `_ vs Any` fallback).
@@ -1316,14 +2716,21 @@ pub fn translate_expr<'a>(
         // call-site interception (below) can route it; a bare literal used
         // anywhere else is just its source text.
         Expression::RegExpLiteral(lit) => Ok(JsValue::str_lit(lit.regex.pattern.text.as_str())),
-        Expression::TemplateLiteral(tl) => translate_template(tl, ctx, scope),
-        Expression::Identifier(id) => translate_identifier(id, ctx, scope, expr),
+        Expression::TemplateLiteral(tl) => {
+            crate::rule_hits::hit("X15");
+            translate_template(tl, ctx, scope)
+        }
+        Expression::Identifier(id) => {
+            crate::rule_hits::hit("X2");
+            translate_identifier(id, ctx, scope, expr)
+        }
         Expression::StaticMemberExpression(m) => {
             // N24: regex exec state-machine members (routes/118). `re.lastIndex`
             // is the cursor local (`<re>_li`, emitted at the literal decl);
             // `m.index` on an exec-result binding is the trailing state slot
             // (`arr[len-2]`) of the exec array. Intercept BEFORE the chain
             // walker, which would read them as ordinary JSON members.
+            crate::rule_hits::hit("X3");
             if let Expression::Identifier(obj) = &m.object {
                 let name = obj.name.as_str();
                 let prop = m.property.name.as_str();
@@ -1344,6 +2751,7 @@ pub fn translate_expr<'a>(
                     ));
                 }
             }
+            crate::rule_hits::hit("X3");
             translate_member_chain(expr, &m.object, ctx, scope)
         }
         Expression::ComputedMemberExpression(m) => {
@@ -1355,12 +2763,27 @@ pub fn translate_expr<'a>(
             // roots (`param["a"]?.["b"]`) — the walker composes them.
             translate_member_chain(expr, &m.object, ctx, scope)
         }
-        Expression::ChainExpression(chain) => translate_chain_expression(chain, ctx, scope, expr),
+        Expression::ChainExpression(chain) => {
+            crate::rule_hits::hit("X3");
+            translate_chain_expression(chain, ctx, scope, expr)
+        }
         Expression::BinaryExpression(bin) => translate_binary(bin, ctx, scope),
-        Expression::LogicalExpression(log) => translate_logical(log, ctx, scope),
-        Expression::UnaryExpression(un) => translate_unary(un, ctx, scope),
-        Expression::CallExpression(call) => translate_call(call, ctx, scope, expr),
-        Expression::ConditionalExpression(cond) => translate_conditional(cond, ctx, scope),
+        Expression::LogicalExpression(log) => {
+            crate::rule_hits::hit("X7");
+            translate_logical(log, ctx, scope)
+        }
+        Expression::UnaryExpression(un) => {
+            crate::rule_hits::hit("X8");
+            translate_unary(un, ctx, scope)
+        }
+        Expression::CallExpression(call) => {
+            crate::rule_hits::hit("X10");
+            translate_call(call, ctx, scope, expr)
+        }
+        Expression::ConditionalExpression(cond) => {
+            crate::rule_hits::hit("X16");
+            translate_conditional(cond, ctx, scope)
+        }
         Expression::AwaitExpression(aw) => {
             // M2: expression-position await of save/pushLog — a boolean.
             // Other awaited calls in expression position remain unsupported
@@ -1373,10 +2796,20 @@ pub fn translate_expr<'a>(
         // lowers to a block that yields the OLD value while mutating the
         // local — exact JS postfix semantics. Only simple identifier
         // targets occur in the corpus (member targets stay rejected).
-        Expression::UpdateExpression(u) => translate_update_expr(u, ctx, scope),
-        Expression::ArrayExpression(arr) => translate_array_expr(arr, ctx, scope, expr),
-        Expression::ObjectExpression(obj) => translate_object_expr(obj, ctx, scope, expr),
+        Expression::UpdateExpression(u) => {
+            crate::rule_hits::hit("X8");
+            translate_update_expr(u, ctx, scope)
+        }
+        Expression::ArrayExpression(arr) => {
+            crate::rule_hits::hit("X1");
+            translate_array_expr(arr, ctx, scope, expr)
+        }
+        Expression::ObjectExpression(obj) => {
+            crate::rule_hits::hit("X1");
+            translate_object_expr(obj, ctx, scope, expr)
+        }
         Expression::NewExpression(new_expr) => {
+            crate::rule_hits::hit("X13");
             // JS `new Set()` / `new Set(src)` -> a deduped Vec<String> local.
             // Everything else (`new Date(...)`) goes through the date path.
             if let Expression::Identifier(id) = &new_expr.callee {
@@ -1422,9 +2855,18 @@ pub fn translate_expr<'a>(
                     // stays (no catch to intercept; a compile-verified
                     // literal is infallible there in practice).
                     if let Some(label) = ctx.try_labels.borrow().last().cloned() {
+                        // M3: the message-JSON payload rides the shell's
+                        // channel (JsError wraps into `Message`).
+                        let payload =
+                            "o([(\"message\", __e.to_string().into())]).to_string()".to_string();
+                        let payload = if ctx.js_error_channel.get() {
+                            format!("js2rust_bridge::JsError::from({payload})")
+                        } else {
+                            payload
+                        };
                         return Ok(JsValue::new(
                             format!(
-                                "{{ let __re_p = {pattern}; match regex::Regex::new(&__re_p) {{ Ok(_) => __re_p, Err(__e) => break '{label} Err(o([(\"message\", __e.to_string().into())]).to_string()) }} }}"
+                                "{{ let __re_p = {pattern}; match regex::Regex::new(&__re_p) {{ Ok(_) => __re_p, Err(__e) => break '{label} Err({payload}) }} }}"
                             ),
                             JsType::Str,
                         ));
@@ -1443,11 +2885,15 @@ pub fn translate_expr<'a>(
             }
             translate_date_new(new_expr, ctx, scope, expr)
         }
-        _ => Err(unsupported(
-            &format!("expr_{}", expr_variant_name(expr)),
-            ctx,
-            expr,
-        )),
+        // P10 (uncovered): an expression form no X rule names fails closed.
+        _ => {
+            crate::rule_hits::hit("P10");
+            Err(unsupported(
+                &format!("expr_{}", expr_variant_name(expr)),
+                ctx,
+                expr,
+            ))
+        }
     }
 }
 /// Method calls on translated receivers.

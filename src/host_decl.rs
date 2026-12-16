@@ -240,6 +240,11 @@ fn ret_kind(ty: &str) -> String {
         "string" | "String" => "Str",
         "number" | "int" | "integer" => "Num",
         "boolean" | "bool" => "Bool",
+        // `object`/`Object` is JSDoc, not a host-table `Ret` name — the arg
+        // side (`arg_kind`) maps it to `Json`; the return side must too
+        // (anything else falls through the uppercase arm verbatim and the
+        // host table misreads it).
+        "object" | "Object" => "Json",
         "Array" | "VecStr" => "VecStr",
         other => {
             // `string[]` / `Object[]` return-position lists (PLAN_init_jsdoc §6).
@@ -963,6 +968,8 @@ mod tests {
     #[test]
     fn ret_kind_normalizes_promise_case_and_lists() {
         assert_eq!(ret_kind("promise<string>"), "Str");
+        assert_eq!(ret_kind("Object"), "Json");
+        assert_eq!(ret_kind("object"), "Json");
         assert_eq!(ret_kind("string[]"), "VecStr");
         assert_eq!(ret_kind("Object[]"), "Json");
         assert_eq!(ret_kind("Promise<>"), "Unit");

@@ -111,6 +111,7 @@ pub(in crate::pipeline) fn generate_gen_rs(
     translated_bodies: &HashMap<String, String>,
     rust_helper_dispatch: &[(String, String)],
     handlers_defs: &std::collections::BTreeSet<String>,
+    js_error_channel: bool,
 ) -> String {
     // NOTE: lint suppression for this file lives on the `pub mod gen`
     // declaration emitted by `js2rust_bridge!` (js2rust-bridge-macro), not
@@ -255,10 +256,15 @@ pub(in crate::pipeline) fn generate_gen_rs(
              \x20   match name {\n",
         );
         for (unique, qualifier) in rust_helper_dispatch {
-            s.push_str(&format!(
-                "        {:?} => Some({}::helper_{}(host, args).await),\n",
-                unique, qualifier, unique
-            ));
+            let mut call = format!("{}::helper_{}(host, args).await", qualifier, unique);
+            if js_error_channel {
+                // M3: translated helpers ride the JsError channel; this
+                // dispatcher stays the Host `Result<_, String>` contract,
+                // so the arm normalizes back (Message renders bare — the
+                // S2 bridge is lossless).
+                call.push_str(".map_err(String::from)");
+            }
+            s.push_str(&format!("        {:?} => Some({}),\n", unique, call));
         }
         s.push_str("        _ => None,\n    }\n}\n");
         s
@@ -298,6 +304,15 @@ pub(in crate::pipeline) fn generate_gen_rs(
 
     // Part A: module layout + re-exports + Route struct + constants.
     // (The Host trait text is spliced after this half.)
+    let js_error_reexport = if js_error_channel {
+        quote::quote! {
+            /// M3 emission channel: the error type every route/func/helper
+            /// answers with (re-exported for the macro-path modules).
+            pub use js2rust_bridge::JsError;
+        }
+    } else {
+        quote::quote! {}
+    };
     let tokens_a = quote::quote! {
         pub mod types;
         pub mod dispatch;
@@ -330,6 +345,12 @@ pub(in crate::pipeline) fn generate_gen_rs(
             json_to_js_string_vec, json_to_js_value_vec, o, sv, u, un, ut, w,
         };
         pub use js2rust_bridge::host_bridge::S::{K, X};
+
+        // M3: `JsError` is the emission-channel error type; the `#[route]`/
+        // `#[func]` macro modules reach every name through `gen::*`, so the
+        // type must be exported here. Legacy channel: not needed (and the
+        // output stays byte-identical).
+        #js_error_reexport
 
         #route_struct_tokens
     };

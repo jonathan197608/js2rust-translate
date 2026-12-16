@@ -59,10 +59,13 @@ pub(crate) enum ArgMarshal {
 /// An awaited host-call entry: JS library fn -> Rust Host method.
 #[derive(Debug, Clone)]
 pub(crate) struct HostCall {
-    /// Rust method on the Host trait (e.g. `save_handle_log`).
+    /// Rust method on the `Host` trait (e.g. `save_handle_log`).
     pub method: &'static str,
     /// Per-argument marshalling (arg i must match; missing args -> error).
     pub args: Vec<ArgMarshal>,
+    /// 4b: target param i (after `host`) is `Option<..>` (an R46 lib sig);
+    /// the Opt* marshalling wraps `Some(..)` there.
+    pub param_opt: Vec<bool>,
     /// The JsType of the returned value.
     pub ret: JsType,
     /// JS source module the fn comes from (doc comment only).
@@ -82,6 +85,7 @@ pub(crate) fn awaited_host_call(js_name: &str) -> Option<HostCall> {
     Some(HostCall {
         method: spec.method.as_str(),
         args: spec.args.iter().map(|a| arg_marshal(*a)).collect(),
+        param_opt: spec.param_opt.clone(),
         ret: parse_js_type(&spec.ret)?,
         from: spec.from.as_str(),
     })
@@ -110,6 +114,16 @@ pub(super) fn arg_marshal(a: crate::host_table::Arg) -> ArgMarshal {
         // `DynArgs` describes the by-name dispatcher's variadic form; an
         // awaited host call never uses it.
         Arg::DynArgs => ArgMarshal::Extra,
+        // P3-3c-2: a transport payload slot is consumed exclusively by the
+        // lib-facade transport arm (per-site monomorphization); the awaited
+        // dispatch table never carries it. The fallback keeps any stray
+        // consumer compiling Value-free in spirit — none exists.
+        Arg::GenSer => ArgMarshal::Json,
+        // S3d pilot: a flipped struct param crosses at the SYNC lib facade
+        // (deserialize + rehydrate). `resolve` rejects an async
+        // `param_structs` row, so the awaited marshalling never sees this
+        // tag; the fallback maps it onto the Value bus just in case.
+        Arg::StructRef => ArgMarshal::Json,
     }
 }
 
@@ -171,11 +185,19 @@ pub(crate) fn marshal_host_args(
         if i >= call.arguments.len() {
             match marshal {
                 ArgMarshal::OptStr => {
-                    out.push("\"\"".to_string());
+                    out.push(if spec.param_opt.get(i).copied().unwrap_or(false) {
+                        "None".to_string()
+                    } else {
+                        "\"\"".to_string()
+                    });
                     continue;
                 }
                 ArgMarshal::OptNum => {
-                    out.push("0".to_string());
+                    out.push(if spec.param_opt.get(i).copied().unwrap_or(false) {
+                        "None".to_string()
+                    } else {
+                        "0".to_string()
+                    });
                     continue;
                 }
                 ArgMarshal::OptBool => {
@@ -212,11 +234,23 @@ pub(crate) fn marshal_host_args(
                 Err(_) => json_literal_runtime(arg, ctx, scope)?,
             },
             ArgMarshal::Str | ArgMarshal::OptStr => {
+                // 4b/R46: an Option-typed target param (derived `Option<&str>`
+                // sig, `param_opt`) takes `Some`/`None`. An Option-typed CALLER
+                // value (`Option<String>` local / owned chain) keeps its
+                // None-ness via `.as_deref()` — JS null/undefined stays
+                // absent instead of collapsing to `Some("")` (4d:
+                // updateLogisticsStatus.waybill_code).
+                let opt_param = matches!(marshal, ArgMarshal::OptStr)
+                    && spec.param_opt.get(i).copied().unwrap_or(false);
                 // JS `null` argument: the library fn treats it as the
                 // default (`pay_method = null` -> `||` chain inside).
                 // Rust `&str` signature marshals null as "".
                 if matches!(arg, Expression::NullLiteral(_)) {
-                    out.push("\"\"".to_string());
+                    out.push(if opt_param {
+                        "None".to_string()
+                    } else {
+                        "\"\"".to_string()
+                    });
                     continue;
                 }
                 let v = translate_expr(arg, ctx, scope)?;
@@ -226,24 +260,39 @@ pub(crate) fn marshal_host_args(
                 // String() conversion would produce.
                 match v.ty {
                     JsType::Num => {
-                        out.push(format!(
+                        let text = format!(
                             "&{}.to_string()",
                             crate::rust_translator::expr::method_recv(&v.code)
-                        ));
+                        );
+                        out.push(if opt_param {
+                            format!("Some({text})")
+                        } else {
+                            text
+                        });
                         continue;
                     }
                     JsType::Float => {
-                        out.push(format!(
+                        let text = format!(
                             "&{}.to_string()",
                             crate::rust_translator::expr::method_recv(&v.code)
-                        ));
+                        );
+                        out.push(if opt_param {
+                            format!("Some({text})")
+                        } else {
+                            text
+                        });
                         continue;
                     }
                     JsType::Bool => {
-                        out.push(format!(
+                        let text = format!(
                             "&{}.to_string()",
                             crate::rust_translator::expr::method_recv(&v.code)
-                        ));
+                        );
+                        out.push(if opt_param {
+                            format!("Some({text})")
+                        } else {
+                            text
+                        });
                         continue;
                     }
                     _ => {}
@@ -253,7 +302,17 @@ pub(crate) fn marshal_host_args(
                 // Option<String> at runtime; the host's `&str` signature
                 // takes the deref'd inner (110.js `diff(status_set_at)`).
                 // The coercion yields `&str` — pass BARE.
-                if v.ty == JsType::OptStruct {
+                if opt_param {
+                    if v.ty == JsType::OptStr || v.ty == JsType::OptStruct {
+                        // Already Option-shaped: keep the None branch.
+                        format!(
+                            "{}.as_deref()",
+                            crate::rust_translator::expr::method_recv(&v.code)
+                        )
+                    } else {
+                        format!("Some({})", v.str_ref_arg())
+                    }
+                } else if v.ty == JsType::OptStruct {
                     format!("{}.as_deref().unwrap_or(\"\")", v.code)
                 } else {
                     // Literal / &str-shaped coercions pass bare; an owned
@@ -539,6 +598,19 @@ pub(crate) fn marshal_host_args(
                 // re-borrows the reference: clippy needless_borrow).
                 "_extra".to_string()
             }
+        };
+        // 4b: an Option-typed target param (R46 lib sig) takes the value
+        // wrapped — the i64/str-shaped marshalling stays the value inside.
+        // P0-4a: an Option<&serde_json::Value> target (OptJson lib param)
+        // wraps the SAME way — JsonRef marshals the `&Value` reference and
+        // the Option shell is outermost: `Some(&expr)` bind-checks against
+        // `Option<&serde_json::Value>`.
+        let code = if matches!(marshal, ArgMarshal::OptNum | ArgMarshal::JsonRef)
+            && spec.param_opt.get(i).copied().unwrap_or(false)
+        {
+            format!("Some({code})")
+        } else {
+            code
         };
         out.push(code);
     }
@@ -1090,7 +1162,7 @@ pub(super) fn lib_dyn_dispatch_tail(
         let fall = fallible_call(
             ctx,
             format!("{}(host, vec![{}])", rust_fn, arg_dyn.join(", ")),
-            false,
+            CalleeErr::CallerChannel,
         );
         // Batch3 write-through: a helper whose body member-writes its Json
         // params returns `[ret, wb0, wb1, ..]` — unwrap the array and assign
@@ -1113,7 +1185,7 @@ pub(super) fn lib_dyn_dispatch_tail(
                 info.unique_name,
                 arg_dyn.join(", ")
             ),
-            false,
+            CalleeErr::RawString,
         ),
         JsType::Json,
     ))
@@ -1125,6 +1197,9 @@ pub(super) fn translate_await_expr(
     scope: &Scope,
     full_expr: &Expression,
 ) -> Result<JsValue, TranslateError> {
+    // X14: every await point is an async boundary (Promise.all joins,
+    // awaited host calls, awaited helpers).
+    crate::rule_hits::hit("X14");
     if let Expression::CallExpression(call) = &aw.argument {
         // N12: `await Promise.all(<future list>)` — join every boxed future
         // pushed/collected into the list; first error wins (JS semantics).
@@ -1152,15 +1227,47 @@ pub(super) fn translate_await_expr(
             let shadowed = ctx.local_fn_names.contains(id.name.as_str());
             // Host call table (save/pushLog/graphql/golang/...).
             if !shadowed {
+                // P3-3c-2: a flipped transport row intercepts BOTH dispatch
+                // lanes — the facade (fn_lookup -> lib_facade_call) and this
+                // awaited lane — as the same typed call, before any
+                // Value-domain marshalling runs.
+                if let Some(v) = crate::rust_translator::expr::try_transport_awaited(
+                    id.name.as_str(),
+                    call,
+                    ctx,
+                    scope,
+                )? {
+                    return Ok(v);
+                }
                 if let Some(spec) = awaited_host_call(id.name.as_str()) {
                     let args = marshal_host_args(&spec, call, ctx, scope)?;
                     // The callee's layer comes from the config: a `lib` entry
                     // becomes `corpus_lib::save(host, ..)`, a primitive stays
                     // `host.save(..)`. `spec.method` is already the rust_name.
-                    return Ok(JsValue::new(
-                        fallible_call(ctx, layer_call(spec.method, &args), true),
-                        spec.ret.clone(),
-                    ));
+                    let code =
+                        fallible_call(ctx, layer_call(spec.method, &args), CalleeErr::PlatformJson);
+                    // P3-3b: a boundary-struct ret row answers `Option<S_..>` —
+                    // the value crosses TYPED (the binding's decl/assign path
+                    // declares the boundary slot). Future position has no
+                    // resolved value in hand — fail closed.
+                    let boundary = crate::host_table::native_fn_by_js(id.name.as_str())
+                        .is_some_and(|f| !f.ret_boundary_struct.is_empty());
+                    let ty = if boundary {
+                        if ctx.future_position.get() {
+                            return Err(TranslateError::unsupported(
+                                "boundary_ret_future_position",
+                                format!(
+                                    "L{}: `{}` boundary-struct return in future position",
+                                    line_of(ctx.source, call.span.start),
+                                    id.name.as_str()
+                                ),
+                            ));
+                        }
+                        JsType::OptStruct
+                    } else {
+                        spec.ret.clone()
+                    };
+                    return Ok(JsValue::new(code, ty));
                 }
                 // N22e: an AWAITED call to a name mapped by
                 // `[host.call_mappings]` with kind = "host" lowers to the
@@ -1191,7 +1298,11 @@ pub(super) fn translate_await_expr(
             if id.name.as_str() == "acceptFailHandler" {
                 let args = marshal_accept_fail_args(call, ctx, scope)?;
                 return Ok(JsValue::new(
-                    fallible_call(ctx, layer_call("accept_fail_handler", &args), true),
+                    fallible_call(
+                        ctx,
+                        layer_call("accept_fail_handler", &args),
+                        CalleeErr::PlatformJson,
+                    ),
                     JsType::Struct,
                 ));
             }
@@ -1232,7 +1343,11 @@ pub(super) fn translate_await_expr(
                     }
                 }
                 return Ok(JsValue::new(
-                    fallible_call(ctx, layer_call("crm_refund", &args), true),
+                    fallible_call(
+                        ctx,
+                        layer_call("crm_refund", &args),
+                        CalleeErr::PlatformJson,
+                    ),
                     JsType::Struct,
                 ));
             }
@@ -1269,7 +1384,7 @@ pub(super) fn translate_await_expr(
             // variables as trailing args.
             if let Some(binding) = ctx.lookup_nested(id.name.as_str()) {
                 let emitted = emit_nested_call(call, &binding, ctx, scope, full_expr)?;
-                let fall = fallible_call(ctx, emitted, false);
+                let fall = fallible_call(ctx, emitted, CalleeErr::CallerChannel);
                 // Batch3 write-through: the hoisted fn's returns carry its
                 // mutated Json params — unwrap and assign them back.
                 // N48-2c: mutated CAPTURES ride the same returns (see the

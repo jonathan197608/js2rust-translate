@@ -517,14 +517,29 @@ pub(crate) fn translate_promise_all(
             ),
         ));
     }
-    // Each future resolves to `Result<T, String>` where T is the callee's
-    // own return type (Value for a helper, bool for redisSet, Option<String>
-    // for a getter) — normalize every element to `serde_json::Value` so the
-    // JS array semantics hold downstream (`.every(r => r.success)`).
-    let inner = format!(
-        "futures::future::join_all({}).await.into_iter().map(|__r| __r.map(|__v| serde_json::to_value(__v).unwrap_or(serde_json::Value::Null))).collect::<Result<Vec<serde_json::Value>, String>>()",
-        ctx.rust_name(&id.name)
-    );
+    // Each future resolves to `Result<T, E>` where T is the callee's own
+    // return type (Value for a helper, bool for redisSet, Option<String>
+    // for a getter) — normalize every element to `serde_json::Value` so
+    // the JS array semantics hold downstream (`.every(r => r.success)`).
+    // M3: E is converted per element with an EXPLICIT channel converter —
+    // the collect target below names the same channel, so a String-channel
+    // host future and a JsError-channel helper future both land
+    // (`From<T> for T` makes the already-on-channel case an identity).
+    // (Elements of ONE list share an Output type at the push site, so a
+    // list mixing a host and a helper future still fails there — that
+    // shape does not occur in the corpus.) The legacy channel keeps the
+    // old template byte-for-byte.
+    let inner = if ctx.js_error_channel.get() {
+        format!(
+            "futures::future::join_all({}).await.into_iter().map(|__r| __r.map(|__v| serde_json::to_value(__v).unwrap_or(serde_json::Value::Null)).map_err(js2rust_bridge::JsError::from)).collect::<Result<Vec<serde_json::Value>, js2rust_bridge::JsError>>()",
+            ctx.rust_name(&id.name)
+        )
+    } else {
+        format!(
+            "futures::future::join_all({}).await.into_iter().map(|__r| __r.map(|__v| serde_json::to_value(__v).unwrap_or(serde_json::Value::Null))).collect::<Result<Vec<serde_json::Value>, String>>()",
+            ctx.rust_name(&id.name)
+        )
+    };
     let code = match ctx.try_labels.borrow().last().cloned() {
         None => format!("{inner}?"),
         Some(label) => {

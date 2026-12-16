@@ -14,12 +14,21 @@ use oxc::ast::ast::Statement;
 /// `push_arg_type` while the identical shape at entry level translated.
 ///
 /// `extend` (not replace) so nested scopes add to the enclosing scan.
+/// `owner` (P3-3c-2) is the body's artifact-side owner name (the entry/
+/// helper/nested tier's own unique name; `""` when unknown) — it keys the
+/// per-site transport hints and becomes `ctx.owner_fn` for the body's
+/// translation (the decl paths resolve transport R evidence through it).
 pub(crate) fn install_body_hints<'a>(
     ctx: &RouteCtx<'a>,
     params: Option<&'a oxc::ast::ast::FormalParameters<'a>>,
     stmts: &'a [Statement<'a>],
     nested_wbs: &std::collections::HashMap<String, super::WbEntry>,
+    owner: &str,
 ) {
+    // P3-3c-2: the current body's owner — set BEFORE any scan consults it.
+    // emit_one saves/restores around its bodies; the entry and helper
+    // tiers set it exactly once for their own ctx.
+    *ctx.owner_fn.borrow_mut() = owner.to_string();
     ctx.json_vec_hints
         .borrow_mut()
         .extend(scan_json_vec_hints(stmts));
@@ -58,6 +67,35 @@ pub(crate) fn install_body_hints<'a>(
     ctx.json_var_hints
         .borrow_mut()
         .extend(scan_json_var_hints(stmts));
+    // P3-3b/P3-3c-2: boundary-row targets — must be installed so the decl
+    // paths can OVERRULE the json_var demotion (an `x = await <anything>`
+    // also joins json_var_hints; a boundary row's answer is Option<S_..>,
+    // not a Value). Transport rows key (owner, var) — the S-row name map
+    // keeps its exact P3-3b shape.
+    {
+        let scan = scan_boundary_var_hints(stmts, owner);
+        for (name, struct_name) in scan.name_hits {
+            ctx.boundary_var_hints
+                .borrow_mut()
+                .entry(name)
+                .or_insert(struct_name);
+        }
+        ctx.transport_var_hints
+            .borrow_mut()
+            .extend(scan.transport_vars);
+        ctx.transport_call_sites
+            .borrow_mut()
+            .extend(scan.transport_sites);
+        ctx.transport_discarded
+            .borrow_mut()
+            .extend(scan.transport_discarded);
+        ctx.transport_payload_hints
+            .borrow_mut()
+            .extend(scan.transport_payloads);
+        ctx.payload_completions
+            .borrow_mut()
+            .extend(scan.payload_completions);
+    }
     ctx.str_var_hints
         .borrow_mut()
         .extend(scan_str_var_hints(stmts));
@@ -1153,10 +1191,419 @@ pub(crate) fn scan_json_var_hints(stmts: &[Statement<'_>]) -> std::collections::
     scan.hits
 }
 
+/// P3-3b + P3-3c-2: the boundary-row body hints.
+///
+/// S rows (P3-3b): a name whose initializer or later `=` assignment awaits
+/// a BOUNDARY-STRUCT lib row (`let address_resp; address_resp = await
+/// getAddressByGPS(location)`) maps to that struct — the decl paths bind
+/// `Option<S_..>` (VarKind::BoundaryStruct) so the await result never
+/// demotes into a Value slot. A name hit by two DIFFERENT rows is dropped
+/// (the json_var demotion stays correct for it).
+///
+/// Transport rows (P3-3c-2, per-site): `x = await golang(..)` resolves the
+/// R struct through the typing artifact's `(owner_fn, x)` local — guarded by
+/// its `await:<row js name>` source tag. The result keys BOTH maps:
+/// `transport_vars` (the decl-side lookup) and `transport_sites` (every
+/// transport call site by its span, for the emitter side). A var hit by two
+/// DIFFERENT transport rows stays out of `transport_vars` (multi-source —
+/// the flip's bridge class owns it); `transport_sites` still records every
+/// site. Statement-position awaits (`await golang(..);`) bind no var and
+/// land in `transport_discarded` — the pre-registered R = {} class (a
+/// ternary/closure init shape falls in NO bucket: the emitter fails it
+/// closed, the class audit at flip time owns it).
+#[derive(Default)]
+pub(crate) struct BoundaryScan {
+    /// S-row bindings: JS name -> struct name (P3-3b, unchanged).
+    pub name_hits: std::collections::HashMap<String, String>,
+    /// Transport bindings: (owner fn, JS name) -> R struct name.
+    pub transport_vars: std::collections::HashMap<(String, String), String>,
+    /// Transport call sites: (owner fn, await call span start) -> JS name.
+    pub transport_sites: std::collections::HashMap<(String, u32), String>,
+    /// Statement-position transport awaits: (owner fn, call span start).
+    pub transport_discarded: std::collections::HashSet<(String, u32)>,
+    /// Ident-payload locals: (owner fn, js var) -> the row's js name. The
+    /// payload slot's argument was a plain identifier at a transport site;
+    /// the decl path and emitter arm resolve the construction evidence and
+    /// fail closed with a classified error when it is not claimable.
+    pub transport_payloads: std::collections::HashMap<(String, String), String>,
+    /// P3-3c-2 (completing writes): (owner fn, js var) -> the static keys
+    /// written onto the payload local after its declaration. The view
+    /// types these fields Option-wrapped; the writes lower into struct
+    /// field writes.
+    pub payload_completions:
+        std::collections::HashMap<(String, String), std::collections::BTreeSet<String>>,
+}
+
+pub(crate) fn scan_boundary_var_hints(stmts: &[Statement<'_>], owner: &str) -> BoundaryScan {
+    use oxc::ast::ast::{AssignmentTarget, Expression as E, VariableDeclarator};
+    use oxc::ast_visit::{Visit, walk};
+
+    /// One `await <ident>(..)` row hit: the S row's struct name, or a
+    /// transport row (its js name + the CALL span start + the payload-slot's
+    /// identifier, when that argument is a plain ident — the ident-payload
+    /// claim class).
+    enum RowHit {
+        Struct(&'static str),
+        Transport(String, u32, Option<String>),
+    }
+
+    /// `await <ident>(..)` where the ident is an installed boundary row —
+    /// the struct's name (S row) or the row's js name + call span start +
+    /// payload ident (transport row).
+    fn boundary_row(e: &E<'_>) -> Option<RowHit> {
+        let E::AwaitExpression(aw) = e else {
+            return None;
+        };
+        let E::CallExpression(call) = &aw.argument else {
+            return None;
+        };
+        let E::Identifier(id) = &call.callee else {
+            return None;
+        };
+        let name = crate::host_table::native_fn_by_js(id.name.as_str())?;
+        if !name.ret_boundary_struct.is_empty() {
+            Some(RowHit::Struct(name.ret_boundary_struct))
+        } else if name.ret_transport {
+            Some(RowHit::Transport(
+                name.js.unwrap_or_default().to_string(),
+                call.span.start,
+                transport_payload_ident(name, call),
+            ))
+        } else {
+            None
+        }
+    }
+
+    /// The identifier at a transport row's payload slot (the one `GenSer`
+    /// arg position), if that argument is a plain identifier — the
+    /// ident-payload claim class (`await golang(name, params)`). Everything
+    /// else (literals, spreads, member chains) is not a claimable local
+    /// and returns `None`.
+    fn transport_payload_ident(
+        row: &crate::host_table::NativeFn,
+        call: &CallExpression<'_>,
+    ) -> Option<String> {
+        let idx = row
+            .args
+            .iter()
+            .position(|a| matches!(a, crate::host_table::Arg::GenSer))?;
+        let expr = call.arguments.get(idx)?.as_expression()?;
+        match expr {
+            E::Identifier(id) => Some(id.name.to_string()),
+            _ => None,
+        }
+    }
+
+    struct Scan {
+        owner: String,
+        hits: std::collections::HashMap<String, String>,
+        conflict: Vec<String>,
+        transport_vars: std::collections::HashMap<(String, String), String>,
+        /// Vars hit by a DIFFERENT transport row under this owner — dropped
+        /// from transport_vars (multi-source), sites stay recorded.
+        transport_conflict: Vec<String>,
+        transport_sites: std::collections::HashMap<(String, u32), String>,
+        /// Statement-position transport awaits (value discarded).
+        transport_discarded: std::collections::HashSet<(String, u32)>,
+        /// Ident-payload locals: (owner, var) -> row js name. A trigger
+        /// only — the decl path resolves the construction evidence.
+        transport_payloads: std::collections::HashMap<(String, String), String>,
+        /// P3-3c-2 (completing writes): var -> the static keys written onto
+        /// it (reported per owner by the pass).
+        payload_completions: std::collections::HashMap<String, std::collections::BTreeSet<String>>,
+        /// Vars referenced in at least one NON-display context (the
+        /// empty-read R guard — see [`scan_display_only_vars`]).
+        computed_vars: std::collections::HashSet<String>,
+        /// P3-3c-2 (completing writes): EVERY static-key member write
+        /// `root.k = v` / `root["k"] = v` in the body, source order
+        /// INDEPENDENT — the payload-ident entry may not exist yet when
+        /// the write is visited (the await that proves `root` a payload
+        /// often comes LATER in the source). Merged into the payload
+        /// idents at the end; never reported for a non-payload root.
+        pending_completions: std::collections::HashMap<String, std::collections::BTreeSet<String>>,
+    }
+    impl Scan {
+        fn upsert(&mut self, name: &str, struct_name: &str) {
+            match self.hits.get(name) {
+                Some(s) if s != struct_name => self.conflict.push(name.to_string()),
+                Some(_) => {}
+                None => {
+                    self.hits.insert(name.to_string(), struct_name.to_string());
+                }
+            }
+        }
+        /// A transport-row hit on `name` at the await CALL whose span start
+        /// is `call_start`: record the site, then resolve the R evidence.
+        /// `payload_ident` is the payload slot's identifier, if it is one —
+        /// the ident-payload claim trigger.
+        fn transport_hit(
+            &mut self,
+            name: &str,
+            row_js: &str,
+            call_start: u32,
+            payload_ident: Option<&str>,
+        ) {
+            self.transport_sites
+                .insert((self.owner.clone(), call_start), name.to_string());
+            if let Some(var) = payload_ident {
+                self.transport_payloads
+                    .entry((self.owner.clone(), var.to_string()))
+                    .or_insert_with(|| row_js.to_string());
+                self.payload_completions.entry(var.to_string()).or_default();
+            }
+            // R evidence: the artifact's (owner, var) local, tagged await:<row>.
+            match crate::boundary_sig::boundary_local_origin(&self.owner, name) {
+                Some(origin) if origin.source == format!("await:{row_js}") => {
+                    match self.transport_vars.insert(
+                        (self.owner.clone(), name.to_string()),
+                        origin.struct_name.clone(),
+                    ) {
+                        Some(prev) if prev != origin.struct_name => {
+                            self.transport_conflict.push(name.to_string());
+                        }
+                        _ => {}
+                    }
+                }
+                // P3-3c-2 (empty-read R): no Obj record at all. A SCALAR
+                // artifact record (the weak-string default over a local
+                // with zero member paths — no read anywhere shaped it)
+                // and references ONLY in display contexts take the row's
+                // shared empty struct: the plan's no-read-site empty
+                // projection. An Obj record tagged to another wire (a
+                // reassigned multi-source local) or any computed reference
+                // (returned/passed/pushed — its consumers are real) stays
+                // the classified failure.
+                None if !self.computed_vars.contains(name)
+                    && crate::boundary_sig::boundary_local_ty(&self.owner, name).is_some() =>
+                {
+                    let empty = crate::boundary_sig::ensure_transport_empty(row_js);
+                    match self
+                        .transport_vars
+                        .insert((self.owner.clone(), name.to_string()), empty.clone())
+                    {
+                        Some(prev) if prev != empty => {
+                            self.transport_conflict.push(name.to_string());
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    impl<'a> Visit<'a> for Scan {
+        fn visit_expression_statement(&mut self, it: &oxc::ast::ast::ExpressionStatement<'a>) {
+            // `await golang(..);` — the value lands nowhere (W-discarded).
+            // Only the DIRECT await statement shape: an await inside an
+            // assignment or a call argument never appears here.
+            let E::AwaitExpression(aw) = &it.expression else {
+                walk::walk_expression_statement(self, it);
+                return;
+            };
+            let E::CallExpression(call) = &aw.argument else {
+                walk::walk_expression_statement(self, it);
+                return;
+            };
+            let E::Identifier(id) = &call.callee else {
+                walk::walk_expression_statement(self, it);
+                return;
+            };
+            if let Some(n) = crate::host_table::native_fn_by_js(id.name.as_str())
+                && n.ret_transport
+            {
+                self.transport_discarded
+                    .insert((self.owner.clone(), call.span.start));
+                if let Some(var) = transport_payload_ident(n, call) {
+                    self.transport_payloads
+                        .entry((self.owner.clone(), var.clone()))
+                        .or_insert_with(|| n.js.unwrap_or_default().to_string());
+                    self.payload_completions.entry(var).or_default();
+                }
+            }
+            walk::walk_expression_statement(self, it);
+        }
+        fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+            if it.operator == oxc::syntax::operator::AssignmentOperator::Assign {
+                if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
+                    match boundary_row(&it.right) {
+                        Some(RowHit::Struct(s)) => self.upsert(id.name.as_str(), s),
+                        Some(RowHit::Transport(row_js, call_start, payload_ident)) => {
+                            self.transport_hit(
+                                id.name.as_str(),
+                                &row_js,
+                                call_start,
+                                payload_ident.as_deref(),
+                            );
+                        }
+                        None => {}
+                    }
+                }
+                // P3-3c-2 (completing writes): `<root>.k = v` (static) and
+                // `<root>["k"] = v` (static string key) go into the pending
+                // map UNCONDITIONALLY — the payload-ident proof (the await
+                // call) may be visited later than the write in source
+                // order; the merge at the end keeps only payload roots. A
+                // DYNAMIC key cannot name a struct field and a whole
+                // object-literal reassigned root is the multi-literal
+                // class, not a completion.
+                if let Some(t) = it.left.as_member_expression() {
+                    let key = match t {
+                        MemberExpression::StaticMemberExpression(s) => {
+                            Some(s.property.name.to_string())
+                        }
+                        MemberExpression::ComputedMemberExpression(c) => {
+                            match (&c.object, &c.expression) {
+                                (Expression::Identifier(_), Expression::StringLiteral(s)) => {
+                                    Some(s.value.to_string())
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(key) = key {
+                        if let Expression::Identifier(root) = t.object() {
+                            self.pending_completions
+                                .entry(root.name.to_string())
+                                .or_default()
+                                .insert(key);
+                        }
+                    }
+                }
+            }
+            walk::walk_assignment_expression(self, it);
+        }
+        // A conditional/ternary initializer (`` let x = c ? await f() : null
+        // ``) never matches `boundary_row` — it demands the await BE the
+        // initializer itself. Only that exact shape is supported; anything
+        // else keeps the json_var Value demotion.
+        fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+            if let (Some(name), Some(init)) = (it.id.get_identifier_name(), it.init.as_ref()) {
+                match boundary_row(init) {
+                    Some(RowHit::Struct(s)) => self.upsert(name.as_str(), s),
+                    Some(RowHit::Transport(row_js, call_start, payload_ident)) => {
+                        self.transport_hit(
+                            name.as_str(),
+                            &row_js,
+                            call_start,
+                            payload_ident.as_deref(),
+                        );
+                    }
+                    None => {}
+                }
+            }
+            walk::walk_variable_declarator(self, it);
+        }
+    }
+    let mut scan = Scan {
+        owner: owner.to_string(),
+        hits: std::collections::HashMap::new(),
+        conflict: Vec::new(),
+        transport_vars: std::collections::HashMap::new(),
+        transport_conflict: Vec::new(),
+        transport_sites: std::collections::HashMap::new(),
+        transport_discarded: std::collections::HashSet::new(),
+        transport_payloads: std::collections::HashMap::new(),
+        payload_completions: std::collections::HashMap::new(),
+        pending_completions: std::collections::HashMap::new(),
+        computed_vars: scan_computed_vars(stmts),
+    };
+    for s in stmts {
+        scan.visit_statement(s);
+    }
+    for name in scan.conflict {
+        scan.hits.remove(&name);
+    }
+    for name in scan.transport_conflict {
+        // (owner, name) keys on the owner the conflicts were recorded under.
+        scan.transport_vars.remove(&(owner.to_string(), name));
+    }
+    // Completing writes merge: only a PROVEN payload ident keeps its
+    // static-key writes (a plain local's member writes are the ordinary
+    // json demotion's business, never a view field).
+    let mut completions_out =
+        std::collections::HashMap::<(String, String), std::collections::BTreeSet<String>>::new();
+    for (var, keys) in scan.payload_completions {
+        let keys = keys
+            .into_iter()
+            .chain(scan.pending_completions.remove(&var).into_iter().flatten())
+            .collect::<std::collections::BTreeSet<String>>();
+        if !keys.is_empty() {
+            completions_out.insert((owner.to_string(), var), keys);
+        }
+    }
+    BoundaryScan {
+        name_hits: scan.hits,
+        transport_vars: scan.transport_vars,
+        transport_sites: scan.transport_sites,
+        transport_discarded: scan.transport_discarded,
+        transport_payloads: scan.transport_payloads,
+        payload_completions: completions_out,
+    }
+}
+
+/// P3-3c-2 (empty-read R): the vars referenced in at least one NON-display
+/// context — anywhere outside a template literal and outside a
+/// `JSON.stringify(..)` argument. A var whose references are ONLY display
+/// (or that is never referenced at all) never enters a computation: a
+/// response bound to it may take the EMPTY projection — the log prints `{}`
+/// where JS printed the whole body, the same field-narrowing the W2 arm
+/// accepts. A var returned / passed as an argument / pushed into a
+/// collection (query_b2x `return resp`, func019's
+/// `parseEopParam(mapping, respJson)`, routes/164's `push({resp})`) has
+/// real consumers and must not take it: their reads would see `{}` as
+/// data. Nested fn bodies are their own units (A1 hoisting installs them
+/// separately) and are not walked.
+fn scan_computed_vars(stmts: &[Statement<'_>]) -> std::collections::HashSet<String> {
+    use oxc::ast::ast::Expression as E;
+    use oxc::ast_visit::{Visit, walk};
+
+    struct Scan {
+        computed: std::collections::HashSet<String>,
+        display_depth: u32,
+    }
+    impl<'a> Visit<'a> for Scan {
+        fn visit_call_expression(&mut self, it: &oxc::ast::ast::CallExpression<'a>) {
+            let stringify = matches!(
+                &it.callee,
+                E::StaticMemberExpression(m)
+                    if m.property.name.as_str() == "stringify"
+                        && matches!(&m.object, E::Identifier(o) if o.name == "JSON")
+            );
+            if stringify {
+                self.display_depth += 1;
+                walk::walk_call_expression(self, it);
+                self.display_depth -= 1;
+            } else {
+                walk::walk_call_expression(self, it);
+            }
+        }
+        fn visit_template_literal(&mut self, it: &oxc::ast::ast::TemplateLiteral<'a>) {
+            self.display_depth += 1;
+            walk::walk_template_literal(self, it);
+            self.display_depth -= 1;
+        }
+        fn visit_function_body(&mut self, _it: &oxc::ast::ast::FunctionBody<'a>) {}
+        fn visit_identifier_reference(&mut self, it: &oxc::ast::ast::IdentifierReference<'a>) {
+            if self.display_depth == 0 {
+                self.computed.insert(it.name.to_string());
+            }
+        }
+    }
+    let mut scan = Scan {
+        computed: std::collections::HashSet::new(),
+        display_depth: 0,
+    };
+    for s in stmts {
+        scan.visit_statement(s);
+    }
+    scan.computed
+}
+
 /// P1.5: names that are later indexed with a RUNTIME key — `name[key]` /
 /// `name?.[key]` where the key is not a string/numeric literal (数据暂存.js
 /// `file_map[file_name]`). Such locals must keep their JSON provenance at
-/// binding time (see `translate_declarator`'s `json_index_hints` hook);
+/// binding time (see [`translate_declarator`'s `json_index_hints` hook]);
 /// otherwise an `extra.*` chain initializer binds plain OptStr and the later
 /// dynamic index fails with `member_on_non_projection_local`.
 ///

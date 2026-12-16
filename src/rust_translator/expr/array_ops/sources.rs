@@ -612,6 +612,26 @@ pub(in crate::rust_translator::expr) fn translate_json_arr_search(
                 "expected an arrow function argument",
             )
         })?;
+    // N18b (json-array-chain twin): `.filter(Boolean)` — same
+    // "drop the falsy entries" idiom, receiver being the
+    // `Option<&Vec<Value>>` chain this fn handles (including a
+    // `.flat()` output node, which json_array_source Shape 4
+    // translates: `(rows || []).flat().filter(Boolean)`, ai.js
+    // getAIOfferList task-164). JS truthiness per element
+    // (json_to_js_bool: empty strings/null/false/0 drop, arrays and
+    // objects stay); an absent list filters to empty — the JS receiver
+    // is always the `|| []`-guarded list, so the branch reads
+    // "absent -> empty".
+    if let Expression::Identifier(id) = arg {
+        if id.name.as_str() == "Boolean" && method == "filter" {
+            return Ok(JsValue::new(
+                format!(
+                    "{recv_code}.map_or(Vec::new(), |__l| __l.iter().filter(|__v| json_to_js_bool(__v)).cloned().collect::<Vec<serde_json::Value>>())"
+                ),
+                JsType::JsonVec,
+            ));
+        }
+    }
     let arrow = match arg {
         Expression::ArrowFunctionExpression(arrow) => {
             if arrow.r#async {
@@ -934,8 +954,17 @@ pub(in crate::rust_translator::expr) fn translate_json_arr_map(
             };
             let n = ctx.try_counter.get();
             ctx.try_counter.set(n + 1);
+            // M3: the err local carries the emission channel's error type —
+            // `translate_throw` writes a `JsError::from(payload)` wrapped
+            // value into it, and every propagate arm above moves it into a
+            // shell of the same channel.
+            let err_ty = if ctx.js_error_channel.get() {
+                "js2rust_bridge::JsError"
+            } else {
+                "String"
+            };
             format!(
-                "{{ let mut {err}: Option<String> = None; let __map_val_{n} = {out_code}; if let Some(e) = {err} {{ {propagate}; }} __map_val_{n} }}"
+                "{{ let mut {err}: Option<{err_ty}> = None; let __map_val_{n} = {out_code}; if let Some(e) = {err} {{ {propagate}; }} __map_val_{n} }}"
             )
         } else {
             out_code
@@ -1156,6 +1185,21 @@ pub(in crate::rust_translator::expr) fn translate_vec_concat(
                 a = other.code
             ),
             JsType::JsonVec,
+        )),
+        // P0-3: the OTHER mixed direction — a typed `Vec<String>` receiver
+        // concat'd with a dynamic-JSON list (`uniqueOfferList.concat((rows
+        // || []).flat().filter(Boolean))`, ai.js getAIOfferList task-164).
+        // The consuming side here is `new Set(...)` (a string set), so the
+        // result stays VecStr: Value elements lower through as_str with the
+        // JSON-text fallback — the SAME coercion the join arm uses for mixed
+        // dynamic elements (string elements extract exactly).
+        (JsType::VecStr, JsType::JsonVec) => Ok(JsValue::new(
+            format!(
+                "{{ let mut __cc = {r}.clone(); __cc.extend({a}.iter().map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string()))); __cc }}",
+                r = recv.code,
+                a = other.code
+            ),
+            JsType::VecStr,
         )),
         (JsType::JsonVec, JsType::JsonVec) => Ok(JsValue::new(
             format!(

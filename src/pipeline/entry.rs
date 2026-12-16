@@ -21,10 +21,42 @@ use super::*;
 ///
 /// `base_dir` is the directory against which all relative config paths
 /// (corpus.root, schema.path, output.dir) are resolved.
+///
+/// Historical entry (no type gate): identical to the pre-M1 behaviour.
+/// The type-gated driver paths use [`translate_all_with_infer_type`].
 pub fn translate_all_with_base(
     cfg: &TranslateConfig,
     base_dir: &Path,
 ) -> Result<TranslateReport, String> {
+    translate_all_with_infer_type(
+        cfg,
+        base_dir,
+        &crate::type_gate::TypeGate::clean(crate::type_gate::InferMode::Loose),
+    )
+}
+
+/// M1 type-gated pipeline: infer → gate → translate → generate.
+///
+/// The gate is now read from the inference artifact (`type_gate` section), so
+/// the source of the drop list is a file, not a cross-crate hook. Its defect
+/// list (unique fn names) drops defective helpers before translation — their
+/// callers cascade-drop through the R2 dependency gate — and defective
+/// entries directly. A Strict-mode gate with a non-empty list is expected to
+/// be refused by the driver BEFORE this fn runs (the responsibility of the
+/// callers); here a strict gate defensively fails fast as well, so no driver
+/// path could ever translate half the corpus past a strict refusal.
+pub fn translate_all_with_infer_type(
+    cfg: &TranslateConfig,
+    base_dir: &Path,
+    gate: &crate::type_gate::TypeGate,
+) -> Result<TranslateReport, String> {
+    if gate.mode.is_strict() && !gate.defects.is_empty() {
+        return Err(format!(
+            "translate_all_with_infer_type: refused — {}",
+            gate.strict_refusal()
+        ));
+    }
+    crate::rule_hits::reset();
     let data_dir = cfg.resolve(base_dir, &cfg.corpus.root);
     // [corpus] restore_archive defaults to false (fail-closed presence
     // check); the legacy N50 zip restore only runs when opted in.
@@ -78,7 +110,7 @@ pub fn translate_all_with_base(
     // after this point. The modules are WRITTEN later (write_lib_modules,
     // once the gen.rs item set is known), only translated here; the
     // translated-lib registry is installed inside `translate_lib_layer`.
-    let lib_modules = translate_lib_layer(cfg, &data_dir, &schema, &symtab);
+    let lib_modules = translate_lib_layer(cfg, &data_dir, base_dir, &schema, &symtab, gate);
 
     // 3.5 Translate every gate-passing route through the Rust translator.
     let mut translated_bodies: HashMap<String, String> = HashMap::new();
@@ -110,7 +142,7 @@ pub fn translate_all_with_base(
         mut helper_captures,
         mut helper_writebacks,
         mut helper_fail_map,
-    ) = translate_helper_passes(cfg, &data_dir, &schema, &symtab, &all_files);
+    ) = translate_helper_passes(cfg, &data_dir, &schema, &symtab, &all_files, gate);
 
     // 3.5 Uniform translation (P5d): every corpus file takes the same path
     // (Rust entry only). Projection struct availability is decided
@@ -167,7 +199,18 @@ pub fn translate_all_with_base(
             // Func files: entry `main(req)` -> Result<serde_json::Value, String>.
             // (Before the func branch existed, func files were attempted with the
             // route entry name and ALL of them failed with no_route_function.)
-            let outcome = if let Err((why, missing)) = crate::fn_stats::entry_gate_detail(
+            let outcome = if let Some(reason) = gate.reason_for(&fn_name) {
+                // M1 type gate: the entry itself carries inference defects.
+                // Same drop shape as any other Rust-tier failure — the file
+                // leaves the dispatch table with the defect as its reason,
+                // so the fn-tier report and the WARNING block name it.
+                TranslateOutcome::Failed(
+                    crate::rust_translator::error::TranslateError::unsupported(
+                        "type_defect",
+                        reason,
+                    ),
+                )
+            } else if let Err((why, missing)) = crate::fn_stats::entry_gate_detail(
                 &symtab,
                 &rust_helpers,
                 &inlined_helpers,
@@ -191,6 +234,7 @@ pub fn translate_all_with_base(
                     Some(&rust_helpers),
                     Some(&helper_captures),
                     Some(&helper_writebacks),
+                    cfg.emission.js_error_channel,
                 )
             } else {
                 // S2 gray-release: this route's `[typed_entries]` spec, when
@@ -207,6 +251,7 @@ pub fn translate_all_with_base(
                     Some(&helper_captures),
                     Some(&helper_writebacks),
                     typed,
+                    cfg.emission.js_error_channel,
                 )
             };
             match outcome {
@@ -334,6 +379,10 @@ pub fn translate_all_with_base(
         &output_dir,
     );
 
+    // 3.76b Rule-hit report (batch 3 / D-6): per-rule fire counts and the
+    // zero-hit evaluation list, beside the fn-tier report in `.temp/`.
+    crate::pipeline::write_rule_hits_report(&output_dir);
+
     // 3.8 Diagnostic report (P5d): the gate no longer routes files — report
     // how its verdicts correlate with the final tier outcomes, plus the
     // failed-rule frequency across gate-fail files. This is the gate's only
@@ -368,8 +417,15 @@ pub fn translate_all_with_base(
 
     // 4. Generate types.rs
     let types_code = generate_types(&projection_files, &schema);
+    // P3-3a: append the boundary struct definitions (S rows) — the same
+    // shared writer the stage-0 `write_projection_types` uses. Without this
+    // the main-flow generate_types would overwrite the stage-0 file and drop
+    // the boundary section (stage-2 overwrite bug).
+    let types_code = append_boundary_structs(cfg, types_code, base_dir)?;
     let types_path = output_dir.join(&cfg.output.types_file);
-    fs::write(&types_path, &types_code).expect("Failed to write types.rs");
+    // S3a: write only on change — an identical regeneration leaves the
+    // mtime alone (a no-drift build must not recompile the crate).
+    super::write_if_changed(&types_path, &types_code).expect("Failed to write types.rs");
     let types_structs = types_code.matches("pub struct ").count();
     println!(
         "Generated types.rs: {:.1} KB, {} structs",
@@ -444,6 +500,7 @@ pub fn translate_all_with_base(
         &translated_bodies,
         &rust_helper_dispatch,
         &handlers_defs,
+        cfg.emission.js_error_channel,
     );
     // C1/M2: the top-level items gen.rs exposes (corpus constants included).
     let gen_items = collect_top_level_items(&gen_code);
@@ -456,12 +513,17 @@ pub fn translate_all_with_base(
 
     // 7. Generate per-source route modules — explicit imports (M2) need
     //    the gen.rs item set computed above.
+    // P3-3a: bodies that name a boundary struct (S row) import it from
+    // types.rs directly. P3-3c-2: the transport P/R names ride the same
+    // list (turbofish positions name them just the same).
+    let boundary_imports = boundary_import_names(cfg);
     let _module_count = generate_route_modules(
         &translated_files,
         &translated_bodies,
         output_dir.to_str().unwrap_or(""),
         &handlers_defs,
         &gen_items,
+        &boundary_imports,
         &cfg.route_struct.name,
     );
     let _lib_module_count = write_lib_modules(
@@ -469,6 +531,7 @@ pub fn translate_all_with_base(
         output_dir.to_str().unwrap_or(""),
         &handlers_defs,
         &gen_items,
+        &boundary_imports,
         &cfg.route_struct.name,
     );
 
@@ -547,6 +610,7 @@ pub fn translate_all_with_base(
         dispatch_funcs: func_count_total,
         generated_files,
         schema_gaps,
+        rule_hits: crate::rule_hits::snapshot(),
     })
 }
 

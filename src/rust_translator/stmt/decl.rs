@@ -479,6 +479,15 @@ pub(super) fn translate_declarator(
 
     let init = init.unwrap();
 
+    // P3-3c-2 (ident payloads): a local that feeds a flipped transport
+    // row's payload slot (`const params = {..}; await golang(name, params)`).
+    // The whole-literal claim binds the artifact's own struct — everything
+    // else is a classified rejection (the flip's iteration classes), never
+    // a Value bridge.
+    if let Some(row_js) = ctx.transport_payload_row_of(&name) {
+        return decl_transport_payload(init, &name, &row_js, ctx, scope, decl_start);
+    }
+
     // P1.8 (N11a): `const template = new TemplateFunc()` INSIDE a nested fn.
     // The builder instance is stateless and every method it exposes is
     // inlined at the call site (see `translate_template_method`), so the
@@ -730,7 +739,7 @@ pub(super) fn translate_declarator(
                                 "save",
                                 &["code".to_string(), input.str_ref_arg()]
                             ),
-                            true
+                            crate::rust_translator::expr::CalleeErr::PlatformJson
                         )
                     ));
                 }
@@ -1050,7 +1059,7 @@ pub(super) fn translate_load_decl(
             let order_json = crate::rust_translator::expr::fallible_call(
                 ctx,
                 crate::rust_translator::expr::layer_call("load", &[code_expr, fields]),
-                true,
+                crate::rust_translator::expr::CalleeErr::PlatformJson,
             );
             scope.declare(name, VarKind::JsonValue);
             return Ok(format!(
@@ -1114,7 +1123,7 @@ pub(super) fn translate_load_decl(
                 "load",
                 &[code_expr.clone(), "fields".to_string()]
             ),
-            true
+            crate::rust_translator::expr::CalleeErr::PlatformJson
         )
     ));
     // An `iter_callback` inline library reads the raw JSON AFTER this move —
@@ -1201,6 +1210,36 @@ fn decl_no_init(
             }
         }
     };
+    // P3-3b: a local whose later `=` awaits a boundary-struct row —
+    // `let address_resp; address_resp = await getAddressByGPS(..)`.
+    // Bind `let mut x: Option<S_..> = None;` (JS undefined = None, exactly
+    // the row's null answer) so the assignment and every typed field read
+    // stay out of the Value domain. OVERRIDES the json_var_hints demotion
+    // below (an `x = await <anything>` would otherwise also claim the
+    // name).
+    // P3-3c-2: a transport row's per-site R (the (owner, name) artifact
+    // evidence) is the same binding shape — the binding names THIS body's
+    // resolved R struct.
+    let transport_r = || ctx.transport_r_of(name);
+    if let Some(struct_name) = ctx
+        .boundary_var_hints
+        .borrow()
+        .get(name)
+        .cloned()
+        .or_else(transport_r)
+    {
+        scope.declare(
+            name,
+            VarKind::BoundaryStruct {
+                name: struct_name.clone(),
+            },
+        );
+        return Ok(if defer.is_some() {
+            format!("    {kw} {rust}: Option<{struct_name}>;\n")
+        } else {
+            format!("    {kw} {rust}: Option<{struct_name}> = None;\n")
+        });
+    }
     // N24: `let match;` — the while-exec loop's match binding. The exec
     // result is a JSON array (match strings + two trailing state slots),
     // so the local is a serde_json::Value (routes/118 extractSpans).
@@ -1262,6 +1301,28 @@ fn decl_null_init(
     } else {
         "let"
     };
+    // P3-3b: same rule as `decl_no_init` — a local later assigned the
+    // awaited result of a boundary-struct row binds Option<S_..>; a JS
+    // `null` initializer is exactly None. P3-3c-2: a transport row's
+    // per-site R evidence binds the same way.
+    if let Some(struct_name) = ctx
+        .boundary_var_hints
+        .borrow()
+        .get(name)
+        .cloned()
+        .or_else(|| ctx.transport_r_of(name))
+    {
+        scope.declare(
+            name,
+            VarKind::BoundaryStruct {
+                name: struct_name.clone(),
+            },
+        );
+        return Ok(format!(
+            "    {kw} {}: Option<{struct_name}> = None;\n",
+            ctx.rust_name(name)
+        ));
+    }
     if ctx.num_var_hints.borrow().contains(name) {
         scope.declare(name, VarKind::Num);
         return Ok(format!("    {kw} {}: i64 = 0;\n", ctx.rust_name(name)));
@@ -1285,6 +1346,140 @@ fn decl_null_init(
         "    {kw} {}: Option<String> = None;\n",
         ctx.rust_name(name)
     ))
+}
+
+/// P3-3c-2 (ident payloads): the whole-literal claim of a transport row's
+/// payload local (`const params = {..}` feeding `await golang(name, params)`).
+/// The claim resolves the artifact's `(owner, var)` construction evidence
+/// (non-Option `Obj(S_..)`, `literal:object`, complete) and binds the local
+/// AS that struct — the emitter arm then passes `&params` with the same
+/// name. Non-literal constructions are classified rejections (builders,
+/// completing writes, conditional builds are the flip's iteration classes).
+fn decl_transport_payload(
+    init: &Expression<'_>,
+    name: &str,
+    row_js: &str,
+    ctx: &RouteCtx,
+    scope: &mut Scope,
+    decl_start: u32,
+) -> Result<String, TranslateError> {
+    // P3-3c-2 (nested payloads): the artifact has NO (owner, var) local for a
+    // nested fn body — the symbol table and the inference carry top-level fns
+    // only, so a payload built inside `async function sub()` has no wire
+    // evidence under its qualified owner. The whole-literal claim then rests
+    // on THIS translation unit: the decl builds the per-site P struct from
+    // its own literal (span-unique name; leaves typed by translate_expr
+    // exactly like the inline literal sites, same fail-closed leaf rules).
+    let owner = ctx.owner_fn.borrow().clone();
+    if crate::boundary_sig::boundary_local_origin(&owner, name).is_none() {
+        let Expression::ObjectExpression(obj) = init else {
+            return Err(TranslateError::unsupported(
+                "payload_decl_not_literal",
+                format!(
+                    "`{name}` feeds `{row_js}`'s payload, `{owner}` has no artifact local, \
+                     and its initializer is a {} — only a whole object literal is claimable",
+                    init_shape(init)
+                ),
+            ));
+        };
+        let synth = format!(
+            "S_{}_{}_d{}",
+            crate::symbol_table::module_slug(&ctx.rel_path),
+            crate::rust_translator::expr::rust_ident(name),
+            decl_start
+        );
+        let line = crate::rust_translator::line_of(ctx.source, decl_start) as u32;
+        let literal = crate::rust_translator::expr::payload_literal_from_local(
+            obj, &synth, ctx, scope, row_js, line,
+        )?;
+        scope.declare(name, VarKind::PayloadStruct { name: synth });
+        let kw = if ctx.js_mut_needed_at(name, decl_start) {
+            "let mut"
+        } else {
+            "let"
+        };
+        return Ok(format!("    {kw} {} = {};\n", ctx.rust_name(name), literal));
+    }
+    let struct_name = crate::rust_translator::expr::payload_claim_struct(name, ctx)?;
+    let Expression::ObjectExpression(obj) = init else {
+        return Err(TranslateError::unsupported(
+            "payload_decl_not_literal",
+            format!(
+                "`{name}` feeds `{row_js}`'s payload but its initializer is a {} — only a \
+                 whole object literal is claimable",
+                init_shape(init)
+            ),
+        ));
+    };
+    let (binding, literal) =
+        match crate::rust_translator::expr::payload_struct_literal(obj, &struct_name, ctx, scope) {
+            Ok(literal) => (struct_name.clone(), literal),
+            // P3-3c-2 (multi-literal payloads): the artifact struct is the union
+            // of several block-scoped bindings sharing the var name — two
+            // branches feeding two DIFFERENT endpoints. THIS binding's literal
+            // is its own wire's whole truth: fall back to a per-binding view of
+            // the merged table (fields spelled by the literal, at the merged
+            // table's tys). A binding whose own literal is COMPLETE against the
+            // merged struct never lands here; an empty base literal
+            // (`let params = {}` + reassignments/assigns) is NOT a view — the
+            // original error owns it.
+            Err(e) if e.feature_name() == "payload_decl_coverage" && !obj.properties.is_empty() => {
+                let synth = format!(
+                    "S_{}_{}_d{}",
+                    crate::symbol_table::module_slug(&ctx.rel_path),
+                    crate::rust_translator::expr::rust_ident(name),
+                    decl_start
+                );
+                let line = crate::rust_translator::line_of(ctx.source, decl_start) as u32;
+                // The static keys this body writes onto the payload after
+                // the declaration — the view types them Option-wrapped and
+                // the write statements lower into struct field writes.
+                let completions = ctx.payload_completions_of(name);
+                let literal = crate::rust_translator::expr::payload_literal_site_view(
+                    obj,
+                    &struct_name,
+                    &synth,
+                    &completions,
+                    ctx,
+                    scope,
+                    row_js,
+                    line,
+                )?;
+                ctx.register_payload_site_view(synth.clone(), struct_name.clone());
+                (synth, literal)
+            }
+            Err(e) => return Err(e),
+        };
+    scope.declare(
+        name,
+        VarKind::PayloadStruct {
+            name: binding.clone(),
+        },
+    );
+    // `mut` exactly when the body writes at-or-after this decl (the same
+    // span-aware gate every decl path uses — completing member writes keep
+    // `mut`; the flip's claim surface is read-only so pure sites stay `let`).
+    let kw = if ctx.js_mut_needed_at(name, decl_start) {
+        "let mut"
+    } else {
+        "let"
+    };
+    Ok(format!("    {kw} {} = {};\n", ctx.rust_name(name), literal))
+}
+
+/// A short human name of an initializer's shape (the payload-decl error
+/// context; keep it aligned with `literal::expr_variant_name`'s families).
+fn init_shape(init: &Expression<'_>) -> &'static str {
+    match init {
+        Expression::ObjectExpression(_) => "object literal",
+        Expression::ArrayExpression(_) => "array literal",
+        Expression::CallExpression(_) => "call",
+        Expression::AwaitExpression(_) => "await",
+        Expression::ConditionalExpression(_) => "ternary",
+        Expression::NewExpression(_) => "new",
+        Expression::ArrowFunctionExpression(_) => "arrow function",
+        _ => "non-literal expression",
+    }
 }
 
 fn decl_json_var_fallback(
@@ -1355,6 +1550,41 @@ fn decl_awaited_host_call(
                 "let"
             };
             let (decl, kind) = match v.ty {
+                // P3-3b: an awaited boundary-struct row — the slot is the
+                // row's `Option<S_..>`. The JsType carries no identity; the
+                // struct name rides the boundary_var_hints scan (which put
+                // this name in its map exactly because the initializer is
+                // this row's call).
+                JsType::OptStruct => {
+                    let Some(struct_name) = ctx
+                        .boundary_var_hints
+                        .borrow()
+                        .get(name)
+                        .cloned()
+                        // P3-3c-2: a transport row's per-site R (the
+                        // (owner, name) artifact evidence — golang-family
+                        // call sites under a flipped row).
+                        .or_else(|| ctx.transport_r_of(name))
+                    else {
+                        return Err(TranslateError::unsupported(
+                            "await_decl_type",
+                            format!(
+                                "{name}: Option<struct> await result with no boundary row \
+                                 identity (not a boundary-row local?)"
+                            ),
+                        ));
+                    };
+                    (
+                        format!(
+                            "    {} {}: Option<{}> = {};\n",
+                            mut_kw,
+                            ctx.rust_name(name),
+                            struct_name,
+                            crate::rust_translator::expr::unwrap_outer_parens(&v.code)
+                        ),
+                        VarKind::BoundaryStruct { name: struct_name },
+                    )
+                }
                 JsType::Bool => (
                     format!(
                         "    {} {}: bool = {};\n",

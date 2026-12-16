@@ -204,6 +204,12 @@ pub enum JsType {
     /// replacement for JS `undefined`. Only `.length` is meaningful on it in
     /// the corpus.
     VecOptStr,
+    /// P3-3c: a generic `P: serde::Serialize` lib-fn parameter (a transport
+    /// payload). The ONLY supported consumer is `JSON.stringify(x)` — it
+    /// serializes the parameter directly (`serde_json::to_string(data)`, no
+    /// Value round-trip). Every other sink fails closed: the payload never
+    /// demotes into the Value domain.
+    GenSer,
 }
 
 impl JsType {
@@ -236,6 +242,7 @@ impl JsType {
             JsType::JsonMap => "Map<string,Value>",
             JsType::StructArr => "struct[] (json-backed)",
             JsType::VecOptStr => "Vec<Option<string>>",
+            JsType::GenSer => "generic payload (Serialize)",
         }
     }
 }

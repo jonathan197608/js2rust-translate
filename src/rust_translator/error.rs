@@ -24,15 +24,21 @@ pub enum TranslateError {
 
 impl TranslateError {
     pub fn unsupported(feature: impl Into<String>, detail: impl Into<String>) -> Self {
+        // P10: an unnamed construct is a translation failure — the event goes
+        // on the uncovered list as well as the per-fn tier tag.
+        let feature = feature.into();
+        crate::rule_hits::record_uncovered("unsupported_syntax", &feature);
         TranslateError::Unsupported {
-            feature: feature.into(),
+            feature,
             detail: detail.into(),
         }
     }
 
     pub fn unknown_call(callee: impl Into<String>, detail: impl Into<String>) -> Self {
+        let callee = callee.into();
+        crate::rule_hits::record_uncovered("unknown_call", &callee);
         TranslateError::UnknownCall {
-            callee: callee.into(),
+            callee,
             detail: detail.into(),
         }
     }

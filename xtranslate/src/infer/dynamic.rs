@@ -159,7 +159,7 @@ fn builtin_known(name: &str) -> Option<bool> {
     // Some(true)  = dynamic
     // Some(false) = statically typed
     //
-    // R43: `JSON.parse` is STATIC now — it returns an object (infer.rs types
+    // R36: `JSON.parse` is STATIC now — it returns an object (infer.rs types
     // it `AnyObj`), so the access chain owns its fields. Keeping it in the
     // dynamic bucket marked every payload-parsing wrapper (`save`, `graphql`,
     // …) as a D7 boundary whose result had to be approximated per call site.
@@ -179,6 +179,30 @@ fn builtin_known(name: &str) -> Option<bool> {
         | "unshift" | "splice" | "reverse" | "sort" | "filter" | "map" | "forEach" | "find"
         | "findIndex" | "some" | "every" | "reduce" | "flat" | "flatMap" | "hasOwnProperty"
         | "test" | "exec" => Some(false),
+        // P3-3c-2 (contactDate): the DATE instance methods answer
+        // PRIMITIVES (a number/string), so a local built from one
+        // (`const year = now.getFullYear()`) never carries an opaque
+        // external payload. Missing this family marked every
+        // getFormattedDate-shaped helper a D7 boundary, and the D7 arm
+        // then smeared the CALLER FILE's order projection over every
+        // field it fed (`params.contactDate <- Obj(<the file's Route>)`
+        // — 4 files, the whole evidence_incomplete class).
+        | "getFullYear" | "getUTCFullYear" | "getMonth" | "getUTCMonth" | "getDate"
+        | "getUTCDate" | "getDay" | "getUTCDay" | "getHours" | "getUTCHours" | "getMinutes"
+        | "getUTCMinutes" | "getSeconds" | "getUTCSeconds" | "getMilliseconds"
+        | "getUTCMilliseconds" | "getTime" | "getTimezoneOffset" | "toISOString" | "toJSON"
+        | "toDateString" | "toTimeString" | "toLocaleDateString" | "toLocaleTimeString"
+        | "toLocaleString"
+        // Number instance: string-formatted primitives.
+        | "toFixed" | "toPrecision" | "toExponential"
+        // String/Array instance leftovers of the same primitive family.
+        | "at" | "normalize" | "keys" | "values" | "entries" => Some(false),
+        // Date STATICS answer numbers. The named-namespace guard below
+        // exempted `Date` from prop recursion but never matched the
+        // bare statics, so `Date.now()` fell through to the resolver,
+        // stayed unresolved and marked getInvalidTime-shaped helpers
+        // dynamic.
+        "Date.now" | "Date.parse" | "Date.UTC" => Some(false),
         _ if name.starts_with("Math.") => Some(false),
         _ if name.starts_with("Object.") => Some(false),
         _ => {
@@ -240,13 +264,16 @@ impl<'a> DynScan<'a> {
             },
             Expression::CallExpression(call) => {
                 let name = callee_label(&call.callee);
-                if let Some(d) = builtin_known(&name) {
-                    return d;
-                }
+                // A resolvable CORPUS callee wins over the builtin table:
+                // a corpus fn that happens to share a method name
+                // (`split`, `getTime`, …) must follow its own D7 class,
+                // not the builtin's static answer.
                 match resolve_callee_in(self.st, self.imports, self.local_fns, &call.callee) {
                     Some(unique) => self.dynamic.contains(&unique),
-                    // Unresolved callee = host function: return value is opaque.
-                    None => true,
+                    // Unresolved callee: the builtin table says whether the
+                    // primitive method family introduces anything opaque;
+                    // everything else is an opaque host call.
+                    None => builtin_known(&name).unwrap_or(true),
                 }
             }
             _ => false,

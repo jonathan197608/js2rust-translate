@@ -90,7 +90,16 @@ pub fn translate_single_file(
     {
         let data_dir = cfg.resolve(base_dir, &cfg.corpus.root);
         let symtab = crate::symbol_table::build(&cfg.corpus, &data_dir.to_string_lossy());
-        crate::translate_lib_layer(cfg, &data_dir, &schema, &symtab);
+        // M1: single-file mode is ungated (test/probe path — no corpus-wide
+        // inference runs here; the gate is a full-pipeline concern).
+        crate::translate_lib_layer(
+            cfg,
+            &data_dir,
+            base_dir,
+            &schema,
+            &symtab,
+            &crate::type_gate::TypeGate::clean(crate::type_gate::InferMode::Loose),
+        );
     }
 
     // Projection struct availability: same ground-truth rule as the
@@ -128,6 +137,9 @@ pub fn translate_single_file(
         // names (unique fn names) cannot match here — the gray-release list
         // is a codegen-pipeline concept only.
         None,
+        // But the M3 emission switch still applies: a single-file export can
+        // carry the JsError channel too.
+        cfg.emission.js_error_channel,
     ) {
         TranslateOutcome::Translated(handler_code) => {
             Ok(SingleFileOutcome::Rust { handler_code, kind })

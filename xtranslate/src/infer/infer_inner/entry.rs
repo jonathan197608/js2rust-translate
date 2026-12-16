@@ -11,6 +11,7 @@ pub(crate) fn infer(
     st: &SymbolTable,
     files: &[CorpusFile],
     dynamic: &HashSet<String>,
+    wire: &super::WireForwarders,
     proj: &Projections,
     schema: Option<schema::Schema>,
 ) -> InferResult {
@@ -21,6 +22,7 @@ pub(crate) fn infer(
     let mut b = Builder::new(
         st,
         dynamic.clone(),
+        wire.clone(),
         proj.clone(),
         crate::infer::project::global_fields(proj),
         schema,
@@ -49,7 +51,7 @@ pub(crate) fn infer(
             b.local_fns.clear();
             b.file_consts.clear();
             b.cur_file = file.rel.clone();
-            // R22 + N7a: same-file top-level consts are typed from their
+            // R33 + N7a: same-file top-level consts are typed from their
             // FOLDED value first (a literal alone misses `10 * DAY_MS`), then
             // from the symbol-table literal.
             for c in st.consts.iter().filter(|c| c.rel_path == file.rel) {
@@ -98,10 +100,48 @@ pub(crate) fn infer(
                 .filter(|(_, f)| f.rel_path == file.rel)
                 .map(|(i, _)| i)
                 .collect();
+            // P3-3c-2 (nested callees): pre-register the file's NESTED fn
+            // names BEFORE any body is scanned — a call site inside the
+            // hoisting parent (`await query_b2x(..)` in route's body)
+            // resolves the callee through `local_fns`, which until now
+            // carried only the symbol table's top-level entries, so a
+            // nested pass-through never produced its CallRet flow edge.
+            // The qualified unique is the same chain walk_nested_fns
+            // registers its owner under (`{parent_unique}_{snake(local)}`);
+            // JS scope rules say the nested name shadows any same-named
+            // top-level fn inside the parent body, so insert (last wins).
+            for i in &indices {
+                let fs = &st.fns[*i];
+                if let Some(node) = nodes.get(&fs.js_name) {
+                    if let Some(stmts) = fn_body(node) {
+                        pre_register_nested_fn_names(&mut b, &fs.unique_name, stmts);
+                    }
+                }
+            }
             for i in indices {
                 let fs = &st.fns[i];
                 match nodes.get(&fs.js_name) {
-                    Some(node) => begin_fn(&mut b, fs, node, &file.src, slots_only),
+                    Some(node) => {
+                        begin_fn(&mut b, fs, node, &file.src, slots_only);
+                        // P3-3c-2 (nested evidence): the nested fns of a
+                        // registered body get their OWN owner registration —
+                        // the translator hoists them as
+                        // `helper_<unique>_<local>` and looks their payload/R
+                        // evidence up under that qualified name, which the
+                        // artifact never carried (top-level registration
+                        // only). The qualified chain matches the translator
+                        // exactly: `{parent_unique}_{snake(local)}` per level.
+                        let body: Option<&[Statement<'_>]> = match node {
+                            FnNode::Func(f) => f.body.as_deref().map(|x| &x.statements[..]),
+                            FnNode::Arrow(a) => match &a.body {
+                                ArrowFunctionBody::FunctionBody(x) => Some(&x.statements[..]),
+                                _ => None,
+                            },
+                        };
+                        if let Some(stmts) = body {
+                            walk_nested_fns(&mut b, fs, stmts, &file.src, slots_only);
+                        }
+                    }
                     None => {
                         if slots_only {
                             b.stats.fns_skipped_no_node += 1;
@@ -115,8 +155,16 @@ pub(crate) fn infer(
     // Canonicalize struct names: the same field set discovered in different
     // functions (e.g. newRoute/newMsg both returning `{res}`) becomes ONE
     // name, so equal shapes join instead of conflicting on their origin.
+    // P3-3c-2 (per-site wires): wire-rooted structs are exempt — a wire
+    // response's shape is per-SITE (the endpoint decides it), and equal
+    // field NAMES across two endpoints are not an equal wire (eop014's
+    // Results is an array of objects, eop019's is a string): merging them
+    // on field-set equality is exactly the shared-name conflict class.
     let mut by_fields: BTreeMap<BTreeSet<String>, Vec<String>> = BTreeMap::new();
     for (name, fields) in &b.structs {
+        if b.wire_structs.contains(name) {
+            continue;
+        }
         by_fields
             .entry(fields.clone())
             .or_default()
@@ -154,6 +202,13 @@ pub(crate) fn infer(
                 canon_ty(t, &canon);
             }
         }
+        // P3-1b: the boundary-site Known candidates carry the same
+        // PRE-canonical struct names — rewrite both recorders the same way.
+        for (_, _, _, cand) in &mut b.boundary_sites {
+            if let ArgTy::Known(t) = cand {
+                canon_ty(t, &canon);
+            }
+        }
         // S1 candidates carry PRE-canonical corpus shape names; rewrite so the
         // alignment pass looks them up in the canonical registry.
         b.align_candidates.iter_mut().for_each(|c| {
@@ -170,10 +225,13 @@ pub(crate) fn infer(
         fn_index: b.fn_index,
         structs: b.structs,
         param_args: b.param_args,
+        boundary_sites: b.boundary_sites,
         flows: b.flows,
         union_decls: b.union_decls,
         sentinel_decls: b.sentinel_decls,
         iter_bindings: b.iter_bindings,
+        dyn_key_pending: b.dyn_key_pending,
+        fn_throws: b.fn_throws,
         align_candidates: b.align_candidates,
         globals: b.globals,
         folded,
@@ -298,5 +356,83 @@ pub(super) fn const_literal_ty(lit: &js2rust::symbol_table::ConstLiteral) -> Opt
         "str" => Some(Ty::Str),
         "bool" => Some(Ty::Bool),
         _ => None,
+    }
+}
+
+/// P3-3c-2 (nested evidence): register a body's nested fns under their
+/// The statements of a top-level fn's body, with the node's own lifetime
+/// (the pre-registration walk and `walk_nested_fns` share the shape).
+fn fn_body<'a>(node: &FnNode<'a>) -> Option<&'a [Statement<'a>]> {
+    match node {
+        FnNode::Func(f) => f.body.as_deref().map(|x| &x.statements[..]),
+        FnNode::Arrow(a) => match &a.body {
+            ArrowFunctionBody::FunctionBody(x) => Some(&x.statements[..]),
+            _ => None,
+        },
+    }
+}
+
+/// Pre-register every nested fn's js name with its qualified unique (the
+/// `pre_register_nested_fn_names` companion of `walk_nested_fns` — see the
+/// call-site comment for why the names must exist BEFORE any body scan).
+fn pre_register_nested_fn_names(b: &mut Builder<'_>, parent: &str, stmts: &[Statement<'_>]) {
+    for nf in collect_nested(stmts) {
+        let unique = format!("{}_{}", parent, js2rust::symbol_table::snake(&nf.js_name));
+        b.local_fns.insert(nf.js_name.clone(), unique.clone());
+        let body: Option<&[Statement<'_>]> = match &nf.node {
+            FnNode::Func(f) => f.body.as_deref().map(|x| &x.statements[..]),
+            FnNode::Arrow(a) => match &a.body {
+                ArrowFunctionBody::FunctionBody(x) => Some(&x.statements[..]),
+                _ => None,
+            },
+        };
+        if let Some(stmts) = body {
+            pre_register_nested_fn_names(b, &unique, stmts);
+        }
+    }
+}
+
+fn walk_nested_fns(
+    b: &mut Builder<'_>,
+    parent: &js2rust::symbol_table::FnSymbol,
+    stmts: &[Statement<'_>],
+    src: &str,
+    slots_only: bool,
+) {
+    for nf in collect_nested(stmts) {
+        let unique = format!(
+            "{}_{}",
+            parent.unique_name,
+            js2rust::symbol_table::snake(&nf.js_name)
+        );
+        let (is_async, body): (bool, Option<&[Statement<'_>]>) = match &nf.node {
+            FnNode::Func(f) => (f.r#async, f.body.as_deref().map(|x| &x.statements[..])),
+            FnNode::Arrow(a) => (
+                a.r#async,
+                match &a.body {
+                    ArrowFunctionBody::FunctionBody(x) => Some(&x.statements[..]),
+                    _ => None,
+                },
+            ),
+        };
+        let syn = js2rust::symbol_table::FnSymbol {
+            unique_name: unique.clone(),
+            module: parent.module.clone(),
+            js_name: nf.js_name.clone(),
+            rel_path: parent.rel_path.clone(),
+            is_export: false,
+            is_async,
+            is_entry: false,
+            callees: Vec::new(),
+            callee_fns: Vec::new(),
+            writes: Vec::new(),
+            writes_globals: false,
+        };
+        begin_fn(b, &syn, &nf.node, src, slots_only);
+        // Depth: a nested-in-nested fn's owner chains through its parent's
+        // qualified name — exactly the hoist naming emit_hoisted applies.
+        if let Some(stmts) = body {
+            walk_nested_fns(b, &syn, stmts, src, slots_only);
+        }
     }
 }

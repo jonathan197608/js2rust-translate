@@ -88,7 +88,7 @@ pub(crate) fn render_ticket(
         .unwrap_or(0);
 
     // Only actionable items are listed. Empty categories, the "nothing to
-    // declare" census and the R41 note are NOT sections any more: a ticket is
+    // declare" census and the R30 note are NOT sections any more: a ticket is
     // a work list, so a zero shows up in the header line and nowhere else.
     let n_code = items.len() + param_variants + n_path_conflicts;
     let mut chapters: Vec<String> = Vec::new();
@@ -151,7 +151,7 @@ pub(crate) fn render_ticket(
     md.push_str(&format!("> 生成基线：{baseline}\n"));
 
     md.push_str(&format!(
-        "> 待整改：{todo}。\n> 只列需要整改的条目；未标注类型的槽按弱字符串默认 `Option<&str>` / `Option<String>`（R41），入口签名由 `js2rust.toml` 给定、不进契约清单（R42），联合只接受 `T|null`（R38）。\n> 章节：{chapters}。\n\n"
+        "> 待整改：{todo}。\n> 只列需要整改的条目；未标注类型的槽按弱字符串默认 `Option<&str>` / `Option<String>`（R30），入口签名由 `js2rust.toml` 给定、不进契约清单（R29），联合只接受 `T|null`（R27）。\n> 章节：{chapters}。\n\n"
     ));
 
     if n_code > 0 {
@@ -307,7 +307,7 @@ pub(crate) fn render_ticket(
         md.push('\n');
     }
 
-    // R38: a union declaration is legal ONLY as `T|null` (read as Option<T>).
+    // R27: a union declaration is legal ONLY as `T|null` (read as Option<T>).
     // The rest are JSDoc SHAPE defects with a mechanical fix, so they get their
     // own section instead of inflating the type-mismatch list.
     let jsdoc_unions: Vec<serde_json::Value> = cf
@@ -346,7 +346,7 @@ pub(crate) fn render_ticket(
         .cloned()
         .unwrap_or_default();
     // Slots nothing in the code can type: the corpus must declare them. Under
-    // R41 only host-injected entry parameters survive, and those live in the
+    // R30 only host-injected entry parameters survive, and those live in the
     // contract chapter (entry parameter table).
     // so this list is normally empty and its section disappears.
     let empty: Vec<serde_json::Value> = Vec::new();
@@ -365,7 +365,7 @@ pub(crate) fn render_ticket(
         .filter(|v| jstring(v, "role") != "field")
         .collect();
     // Host-injected entry parameters are CONTRACT items (they live in the
-    // 「契约声明」 chapter), never inference gaps: R41 leaves them ⊥ by design,
+    // 「契约声明」 chapter), never inference gaps: R30 leaves them ⊥ by design,
     // so counting them here would report our own rule as a defect. Measured:
     // the 55 that used to be typed by the ⑥ fallback are all entry params.
     let review: Vec<&serde_json::Value> = undet_all
@@ -382,7 +382,7 @@ pub(crate) fn render_ticket(
     // slot to declare, or a declaration the inference side cannot read yet.
     if !sentinels.is_empty() || !needs.is_empty() || !review.is_empty() {
         md.push_str("\n## 待确认与补声明\n\n");
-        md.push_str("> R41：未标注类型的槽按弱字符串默认 `Option<&str>` / `Option<String>`，只有**非 string 类型**才需要写 JSDoc；入口参数由工单「契约声明」的入口参数表负责，不在此列。\n\n");
+        md.push_str("> R30：未标注类型的槽按弱字符串默认 `Option<&str>` / `Option<String>`，只有**非 string 类型**才需要写 JSDoc；入口参数由工单「契约声明」的入口参数表负责，不在此列。\n\n");
 
         if !sentinels.is_empty() {
             md.push_str(&format!(

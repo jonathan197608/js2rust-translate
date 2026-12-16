@@ -1178,6 +1178,9 @@ mod tests {
                 args: vec![],
                 ret: "Unit".to_string(),
                 r#async: false,
+                async_deferred: false,
+                ret_boundary_struct: None,
+                ret_transport: false,
                 section: None,
                 doc: vec![],
                 params: vec![],
@@ -1187,6 +1190,7 @@ mod tests {
                 tz_offset_sec: None,
                 sig: None,
                 absent_sentinels: Default::default(),
+                param_structs: Vec::new(),
             },
             crate::config::NativeFnEntry {
                 js_name: Some("drifted".to_string()),
@@ -1195,6 +1199,9 @@ mod tests {
                 args: vec!["Str".to_string(), "Str".to_string()],
                 ret: "Bool".to_string(),
                 r#async: false,
+                async_deferred: false,
+                ret_boundary_struct: None,
+                ret_transport: false,
                 section: None,
                 doc: vec![],
                 params: vec![],
@@ -1204,6 +1211,7 @@ mod tests {
                 tz_offset_sec: None,
                 sig: None,
                 absent_sentinels: Default::default(),
+                param_structs: Vec::new(),
             },
         ];
         // `drifted` exists in the toml AND has JSDoc saying 1 param + async.

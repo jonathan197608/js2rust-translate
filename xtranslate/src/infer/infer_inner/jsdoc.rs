@@ -204,6 +204,85 @@ pub(crate) fn jsdoc_ty(raw: &str) -> Ty {
     Ty::Unknown
 }
 
+/// Split `t` on `sep` occurrences at bracket depth 0 (respecting `()`,
+/// `<>`, `{}` and `[]`). Shared by the inline-object readers below.
+fn split_on(t: &str, sep: char) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    for c in t.chars() {
+        match c {
+            '(' | '<' | '{' | '[' => {
+                depth += 1;
+                cur.push(c);
+            }
+            ')' | '>' | '}' | ']' => {
+                depth -= 1;
+                cur.push(c);
+            }
+            _ if c == sep && depth == 0 => {
+                out.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(c),
+        }
+    }
+    out.push(cur);
+    out
+}
+
+/// D-11 (S2B): the fields a JSDoc inline object declares —
+/// `{ a: string, b: Array<string>, c: {d: number} }` →
+/// `[("a", "string"), ("b", "Array<string>"), ("c", "{d: number}")]`.
+/// A nested object stays RAW text (the caller mints the nested struct);
+/// an entry without a `name: type` pair is skipped — a partially readable
+/// shape applies only its readable fields, because an un-declared field
+/// is no more wrong than an absent one. `None` when `t` is not a
+/// brace-wrapped object at all.
+pub(crate) fn jsdoc_inline_fields(t: &str) -> Option<Vec<(String, String)>> {
+    let t = t.trim();
+    let inner = t.strip_prefix('{')?.strip_suffix('}')?;
+    let mut out = Vec::new();
+    for frag in split_on(inner, ',') {
+        let frag = frag.trim();
+        if frag.is_empty() {
+            continue;
+        }
+        let Some((n, ty)) = frag.split_once(':') else {
+            continue;
+        };
+        let name = n.trim().trim_matches('\'').trim_matches('"');
+        let ty = ty.trim();
+        if name.is_empty() || ty.is_empty() {
+            continue;
+        }
+        out.push((name.to_string(), ty.to_string()));
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+/// D-11 (S2B): the ret-shape declaration in an `@returns` text — unwraps
+/// `Promise<…>` and picks the object arm of a nullable union
+/// (`{…}|null` → the `{…}` arm). `None` when the declared ret is not an
+/// inline object (a bare `string`, a named type, an `*`).
+pub(crate) fn jsdoc_ret_object_fields(raw: &str) -> Option<Vec<(String, String)>> {
+    let t = raw.trim().trim_matches('\'').trim_matches('"');
+    let t = t.strip_prefix('!').unwrap_or(t).trim();
+    let t = t
+        .strip_prefix("Promise<")
+        .and_then(|s| s.strip_suffix('>'))
+        .map(str::trim)
+        .unwrap_or(t);
+    let arm = if t.contains('|') {
+        split_on(t, '|')
+            .into_iter()
+            .map(|a| a.trim().to_string())
+            .find(|a| a.starts_with('{') && a.ends_with('}'))?
+    } else {
+        t.to_string()
+    };
+    jsdoc_inline_fields(&arm)
+}
+
 /// Split a union into (real arms, nullability, boolean sentinel).
 /// `null`/`undefined` mark absence unambiguously. A `boolean`/`false` arm is
 /// AMBIGUOUS: in the golang/redis gateways it is the value-or-false sentinel

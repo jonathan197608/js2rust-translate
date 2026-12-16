@@ -37,7 +37,7 @@ pub fn member_chain(e: &Expression<'_>) -> Option<(String, Vec<Seg>)> {
     match e {
         Expression::StaticMemberExpression(m) => static_member_parts(m),
         Expression::ComputedMemberExpression(m) => computed_member_parts(m),
-        // R33: an optional link is TRANSPARENT to the shape. `a?.b.c` is the
+        // R14: an optional link is TRANSPARENT to the shape. `a?.b.c` is the
         // chain (a, [b, c]) plus a nullability mark on `a.b` — the chain
         // itself must keep flowing, or every `.c` after a `?.` would vanish
         // from the struct shape. The nullability is recorded separately by
@@ -168,11 +168,17 @@ pub struct ShapeOut {
     pub use_evidence: Vec<(String, Ty)>,
     /// ④ Nullability: paths used with `??`, `?.`, or compared to null/undefined.
     pub nullable_paths: HashSet<String>,
-    /// R34: dynamic-key sites `x[k]` — (container path, key name). Classified
+    /// R15: dynamic-key sites `x[k]` — (container path, key name). Classified
     /// AFTER the walk by the key's own settled type, because a key variable's
     /// evidence may be collected later in the same body than the site itself.
     pub dyn_keys: Vec<(String, String)>,
-    /// R43: roots whose value is PER-CALLER data — initialised from a transport
+    /// R15 second pass (Q2 gap 3): scan-time-unresolved dynamic-key sites,
+    /// carried into the post-solve pass where the KEY's SOLVED type decides.
+    /// Key typed Str ⇒ container is an object (nested-struct evidence);
+    /// key typed numeric ⇒ container is an array. Sites resolved by the
+    /// scan-time evidence are not duplicated here.
+    pub dyn_key_pending: Vec<(String, String)>,
+    /// R36: roots whose value is PER-CALLER data — initialised from a transport
     /// call (`await load/graphql/…`, the wrapper family whose response shape
     /// follows THIS file's query/fields) or transitively from another such root
     /// (`const data = queryOrderResp.q?.[0]`). Only these roots own the file
@@ -180,6 +186,14 @@ pub struct ShapeOut {
     /// the chain — its answer is the callee's own, and the file root would be
     /// a same-name guess about a different data source.
     pub per_caller_roots: BTreeSet<String>,
+    /// P3-3c-2 (per-site wires): the per-caller roots whose callee is a WIRE
+    /// forwarder (`await golang(..)` — a toml row whose sig RETURNS
+    /// serde_json::Value). A shape struct rooted at one is per-SITE: the
+    /// endpoint argument decides the response shape at runtime, so the
+    /// struct never canonicalizes onto another fn's same-field-set name
+    /// (eop014 and eop019 both have a Results field, one is an object array
+    /// and the other a string).
+    pub wire_roots: HashSet<String>,
 }
 
 /// Literal scalar type of a simple value expression.
@@ -276,6 +290,23 @@ const STRING_METHODS: &[&str] = &[
 /// misclassified.
 const AMBIGUOUS_METHODS: &[&str] = &["slice", "indexOf", "includes", "concat", "at", "length"];
 
+/// A2 (closure evidence): array methods whose FIRST argument is a callback
+/// receiving ELEMENTS in its leading parameters. `map`/`filter`/`forEach`/
+/// `some`/`every`/`find`/`findIndex`/`flatMap` bind one element (then index,
+/// then array — never element-typed); `sort` binds two. `reduce`/
+/// `reduceRight` bind an accumulator first and stay out entirely.
+const ITER_CALLBACK_METHODS: &[&str] = &[
+    "map",
+    "filter",
+    "forEach",
+    "some",
+    "every",
+    "find",
+    "findIndex",
+    "flatMap",
+    "sort",
+];
+
 /// Built-in properties that are NOT struct fields. `x.length` must never make
 /// x an object — it is how arrays and strings are measured, and treating it as
 /// a field polluted every shape with a spurious `length` member.
@@ -307,12 +338,32 @@ pub struct ShapeProbe {
     /// whose method names (`set`, `get`, `keys`, `size`) are NOT struct
     /// fields and whose container is NOT an array.
     map_vars: HashSet<String>,
-    /// R34: names initialised from a numeric literal — loop counters (`i = 0`).
+    /// R15: names initialised from a numeric literal — loop counters (`i = 0`).
     /// A dynamic key that is one of these indexes an ARRAY, not an object.
     numeric_names: HashSet<String>,
-    /// R43: declaration sites feeding the per-caller fixpoint —
+    /// R36: declaration sites feeding the per-caller fixpoint —
     /// (name, Transport seed | rooted-at-name alias | other).
     decl_roots: Vec<(String, DeclRoot)>,
+    /// A2 (closure evidence): the iter-callback parameter rewrite stack.
+    /// An iter-method callback binds each ELEMENT, so a parameter root's
+    /// reads (`r.ID` inside `xs.some(r => ...)`) are evidence on `xs[].ID`
+    /// — exactly the path the indexed form (`xs[i].ID`) produces, so the
+    /// two join. One frame per callback currently being walked.
+    callback_roots: Vec<std::collections::HashMap<String, String>>,
+    /// A2: the declarator being walked initialises a block-bodied arrow —
+    /// a hoist unit whose own registration is A1's, never ours to descend.
+    hoist_init: bool,
+    /// A2: how many closures deep the walker is. A closure's `return`
+    /// completes THE CLOSURE (the callback's value), not this fn — the
+    /// ret-shape note stays silent inside one (`arrays.map(x => ({..}))`
+    /// used to shape the HOST's ret as the element object and conflict
+    /// with the array evidence).
+    closure_depth: usize,
+    /// P3-3c-2 (per-site wires): the wire forwarders' JS names (`golang`,
+    /// `java`, …). A local initialised from `await <one of them>(..)` is a
+    /// wire root — its shape structs are per-site and exempt from the
+    /// canonical name merge.
+    wire: HashSet<String>,
     pub out: ShapeOut,
 }
 
@@ -351,7 +402,7 @@ fn call_callee(e: &Expression<'_>) -> Option<String> {
 }
 
 impl ShapeProbe {
-    /// R43: what a declaration's initialiser IS, for the per-caller fixpoint.
+    /// R36: what a declaration's initialiser IS, for the per-caller fixpoint.
     /// A transport call is per-caller data by definition; a member chain (or
     /// alias) rooted at a per-caller name belongs to the same response family;
     /// any OTHER call is a business callee and CUTS the chain — its answer
@@ -373,34 +424,76 @@ impl ShapeProbe {
         DeclRoot::Other
     }
 
-    pub fn new(params: &[String]) -> Self {
+    pub fn new(params: &[String], wire: HashSet<String>) -> Self {
         Self {
             map_vars: HashSet::new(),
             names: params.iter().cloned().collect(),
             numeric_names: HashSet::new(),
             decl_roots: Vec::new(),
+            callback_roots: Vec::new(),
+            hoist_init: false,
+            closure_depth: 0,
+            wire,
             out: ShapeOut::default(),
         }
     }
 
     fn is_own(&self, root: &str) -> bool {
         self.names.contains(root)
+            // A2: a callback-element root is own by construction — the
+            // rewrite frame exists only because the container chain was
+            // own (the receiver passed `own_chain`).
+            || self
+                .callback_roots
+                .iter()
+                .rev()
+                .any(|f| f.values().any(|c| format!("{c}[]") == root))
+    }
+
+    /// A2 (closure evidence): the chain of an access expression when its
+    /// root is ours to reason about. A callback frame hit rewrites the root
+    /// to the container's ELEMENT path (own by construction — the frame
+    /// exists only because the receiver chain was own); everything else
+    /// requires the root to be one of this fn's own names.
+    fn own_chain(&self, e: &Expression<'_>) -> Option<(String, Vec<Seg>)> {
+        let (root, segs) = member_chain(e)?;
+        for frame in self.callback_roots.iter().rev() {
+            if let Some(container) = frame.get(&root) {
+                return Some((format!("{container}[]"), segs));
+            }
+        }
+        self.is_own(&root).then_some((root, segs))
     }
 
     /// Canonical dotted path when `e` is an access chain rooted at one of this
     /// function's own names. Built-in members (`x.length`, `x.toString`) are
     /// not struct fields and carry no value type, so they are skipped.
     fn own_path(&self, e: &Expression<'_>) -> Option<String> {
-        let (root, segs) = member_chain(e)?;
-        if !self.is_own(&root) {
-            return None;
-        }
+        let (root, segs) = self.own_chain(e)?;
         if let Some(Seg::Field(f)) = segs.last() {
             if is_builtin_prop(f) {
                 return None;
             }
         }
         Some(path_of(&root, &segs))
+    }
+
+    /// A2: the leading plain-identifier parameters of an iter-method
+    /// callback (an arrow or function expression) — the element-bound
+    /// positions. None when the callback is not function-shaped or its
+    /// element positions are not plain identifiers.
+    fn iter_params(e: &Expression<'_>, method: &str) -> Option<Vec<String>> {
+        let items = match e {
+            Expression::ArrowFunctionExpression(a) => &a.params.items,
+            Expression::FunctionExpression(f) => &f.params.items,
+            _ => return None,
+        };
+        let take = if method == "sort" { 2 } else { 1 };
+        let mut out = Vec::with_capacity(take);
+        for p in items.iter().take(take) {
+            out.push(p.pattern.get_identifier_name()?.to_string());
+        }
+        (!out.is_empty()).then_some(out)
     }
 
     fn note_use_evidence(&mut self, e: &Expression<'_>, ty: Ty) {
@@ -460,12 +553,9 @@ impl ShapeProbe {
 
     /// `arr[i] * 2` ⇒ arr is an array with numeric elements.
     fn note_numeric_element(&mut self, e: &Expression<'_>) {
-        let Some((root, segs)) = member_chain(e) else {
+        let Some((root, segs)) = self.own_chain(e) else {
             return;
         };
-        if !self.is_own(&root) {
-            return;
-        }
         // A NUMERIC index proves the container is an array.
         if let Some(pos) = segs.iter().position(|s| matches!(s, Seg::IndexNum)) {
             self.out.array_paths.insert(path_of(&root, &segs[..pos]));
@@ -538,7 +628,7 @@ impl ShapeProbe {
         }
     }
 
-    /// R34: fold the recorded dynamic-key sites into the shape once the whole
+    /// R15: fold the recorded dynamic-key sites into the shape once the whole
     /// body is walked.
     ///
     /// - A key initialised from a numeric literal (`for (let i = 0; ...)`)
@@ -551,6 +641,22 @@ impl ShapeProbe {
     ///   `list[i]` (a counter) side by side.
     pub fn finish(&mut self) {
         let sites = std::mem::take(&mut self.out.dyn_keys);
+        for (container, key) in &sites {
+            let resolved = self.numeric_names.contains(key)
+                || self.out.string_paths.contains(key)
+                || self
+                    .out
+                    .use_evidence
+                    .iter()
+                    .any(|(p, t)| p == key && *t == Ty::Str);
+            if !resolved {
+                // R15 gap 3: unresolved at scan time — carry the site for the
+                // post-solve pass (the key's own slot may be typed by then).
+                self.out
+                    .dyn_key_pending
+                    .push((container.clone(), key.clone()));
+            }
+        }
         for (container, key) in sites {
             if self.numeric_names.contains(&key) {
                 self.out.array_paths.insert(container);
@@ -568,7 +674,7 @@ impl ShapeProbe {
                     .push((container, LitEv::NestedObj));
             }
         }
-        // R43: per-caller fixpoint — transport seeds, aliases propagate. A
+        // R36: per-caller fixpoint — transport seeds, aliases propagate. A
         // business callee recorded `Other` cuts the chain; the loop iterates
         // until stable so declaration order does not matter.
         let decls = std::mem::take(&mut self.decl_roots);
@@ -652,16 +758,35 @@ impl ShapeProbe {
 }
 
 impl<'b> Visit<'b> for ShapeProbe {
-    fn visit_function(&mut self, _it: &Function<'b>, _flags: oxc::syntax::scope::ScopeFlags) {}
-    fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'b>) {}
+    // A2 (closure evidence): a closure is hoisted INLINE into the host's
+    // scope on the translate side, so its body is HOST evidence — but the
+    // hoist units (a function DECLARATION or a declarator's block-bodied
+    // arrow — the two spellings NestedDeclCollector collects) get their
+    // OWN registration and never descend here. A nested function
+    // EXPRESSION (a callback argument, an IIFE) is host scope.
+    fn visit_function(&mut self, it: &Function<'b>, flags: oxc::syntax::scope::ScopeFlags) {
+        if it.r#type == FunctionType::FunctionDeclaration {
+            return;
+        }
+        self.closure_depth += 1;
+        oxc::ast_visit::walk::walk_function(self, it, flags);
+        self.closure_depth -= 1;
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'b>) {
+        if self.hoist_init {
+            return;
+        }
+        self.closure_depth += 1;
+        oxc::ast_visit::walk::walk_arrow_function_expression(self, it);
+        self.closure_depth -= 1;
+    }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'b>) {
         // `x?.f` — the optional link says the receiver may be null/undefined.
         if it.optional {
-            if let Some((root, segs)) = member_chain(&it.object) {
-                if self.is_own(&root) {
-                    self.out.nullable_paths.insert(path_of(&root, &segs));
-                }
+            if let Some((root, segs)) = self.own_chain(&it.object) {
+                self.out.nullable_paths.insert(path_of(&root, &segs));
             }
         }
         if is_builtin_prop(it.property.name.as_str()) {
@@ -669,7 +794,7 @@ impl<'b> Visit<'b> for ShapeProbe {
             oxc::ast_visit::walk::walk_static_member_expression(self, it);
             return;
         }
-        if let Some((root, segs)) = member_chain(&it.object) {
+        if let Some((root, segs)) = self.own_chain(&it.object) {
             // include this property as the last segment
             let mut all = segs;
             all.push(Seg::Field(it.property.name.to_string()));
@@ -681,13 +806,11 @@ impl<'b> Visit<'b> for ShapeProbe {
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'b>) {
         // `x?.[k]` — same nullability signal.
         if it.optional {
-            if let Some((root, segs)) = member_chain(&it.object) {
-                if self.is_own(&root) {
-                    self.out.nullable_paths.insert(path_of(&root, &segs));
-                }
+            if let Some((root, segs)) = self.own_chain(&it.object) {
+                self.out.nullable_paths.insert(path_of(&root, &segs));
             }
         }
-        if let Some((root, segs)) = member_chain(&it.object) {
+        if let Some((root, segs)) = self.own_chain(&it.object) {
             let mut all = segs;
             match &it.expression {
                 Expression::StringLiteral(l) if !is_builtin_prop(l.value.as_str()) => {
@@ -699,7 +822,7 @@ impl<'b> Visit<'b> for ShapeProbe {
                 }
                 Expression::NumericLiteral(_) => all.push(Seg::IndexNum),
                 _ => {
-                    // R34: keep the site so `finish` can classify the container
+                    // R15: keep the site so `finish` can classify the container
                     // once the key's own type is settled.
                     if let Expression::Identifier(id) = &it.expression {
                         self.out
@@ -766,16 +889,22 @@ impl<'b> Visit<'b> for ShapeProbe {
                         }
                     }
                 }
-                // R34: a numeric initialiser makes this a loop counter. Only
+                // R15: a numeric initialiser makes this a loop counter. Only
                 // recorded for dynamic-key classification — it is NOT type
-                // evidence for the name itself (that stays R15's job).
+                // evidence for the name itself (numeric typing is ordinary literal evidence, R6).
                 if literal_ty(init).is_some_and(|t| matches!(t, Ty::I64 | Ty::F64)) {
                     self.numeric_names.insert(name.to_string());
+                }
+                // P3-3c-2: a wire-forwarder response root — per-site shapes.
+                if let Some(callee) = call_callee(init) {
+                    if self.wire.contains(&callee) {
+                        self.out.wire_roots.insert(name.to_string());
+                    }
                 }
                 self.note_target(&name, init);
             }
         }
-        // R43: every binding of the declarator records what its initialiser
+        // R36: every binding of the declarator records what its initialiser
         // IS (transport / alias-of-a-root / other) for the per-caller fixpoint.
         if let Some(init) = &it.init {
             let kind = Self::classify_root_init(init);
@@ -785,15 +914,30 @@ impl<'b> Visit<'b> for ShapeProbe {
                 self.decl_roots.push((n, kind.clone()));
             }
         }
+        // A2: a block-bodied arrow initializer is the hoist target (the
+        // translator's NestedDeclCollector collects exactly this spelling) —
+        // A1 registers that body under its own owner, so the walk below
+        // skips into it never. A concise-bodied arrow is an expression and
+        // stays host evidence.
+        self.hoist_init = matches!(it.init.as_ref(), Some(Expression::ArrowFunctionExpression(a))
+                if matches!(a.body, ArrowFunctionBody::FunctionBody(_)));
         oxc::ast_visit::walk::walk_variable_declarator(self, it);
+        self.hoist_init = false;
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'b>) {
         match &it.left {
             AssignmentTarget::AssignmentTargetIdentifier(id) => {
                 self.names.insert(id.name.to_string());
+                // P3-3c-2: a REASSIGNED wire root (`let r; r = await golang(..)`)
+                // is as much a per-site responsor as an initialised one.
+                if let Some(callee) = call_callee(&it.right) {
+                    if self.wire.contains(&callee) {
+                        self.out.wire_roots.insert(id.name.to_string());
+                    }
+                }
                 self.note_target(&id.name, &it.right);
-                // R43: a reassignment re-seeds the per-caller classification
+                // R36: a reassignment re-seeds the per-caller classification
                 // (`verifyCode = await redisGet(...)` records Other; it does
                 // not erase an earlier transport read — first read wins in
                 // `finish`'s keep-any loop, matching the source rule).
@@ -801,18 +945,27 @@ impl<'b> Visit<'b> for ShapeProbe {
                     .push((id.name.to_string(), Self::classify_root_init(&it.right)));
             }
             other => {
-                if let Some((root, segs)) = target_member_chain(other) {
-                    if self.is_own(&root) {
-                        let p = path_of(&root, &segs);
-                        self.out.known_paths.insert(p.clone());
-                        // Indexed WRITE (`x[0] = v`) — strings are immutable at
-                        // index positions, so a NUMERIC write proves an array.
-                        // A dynamic key write is a key-value store, not an array.
-                        if let Some(pos) = segs.iter().position(|s| matches!(s, Seg::IndexNum)) {
-                            self.out.array_paths.insert(path_of(&root, &segs[..pos]));
+                // A2: the callback rewrite applies to indexed WRITES inside an
+                // iter callback too (`xs.forEach(x => { x.done = true })`) —
+                // the element root is the container's.
+                let own_target = target_member_chain(other).and_then(|(root, segs)| {
+                    for frame in self.callback_roots.iter().rev() {
+                        if let Some(container) = frame.get(&root) {
+                            return Some((format!("{container}[]"), segs));
                         }
-                        self.note_target(&p, &it.right);
                     }
+                    self.is_own(&root).then_some((root, segs))
+                });
+                if let Some((root, segs)) = own_target {
+                    let p = path_of(&root, &segs);
+                    self.out.known_paths.insert(p.clone());
+                    // Indexed WRITE (`x[0] = v`) — strings are immutable at
+                    // index positions, so a NUMERIC write proves an array.
+                    // A dynamic key write is a key-value store, not an array.
+                    if let Some(pos) = segs.iter().position(|s| matches!(s, Seg::IndexNum)) {
+                        self.out.array_paths.insert(path_of(&root, &segs[..pos]));
+                    }
+                    self.note_target(&p, &it.right);
                 }
             }
         }
@@ -823,47 +976,71 @@ impl<'b> Visit<'b> for ShapeProbe {
         // `x.f.push(...)`: method names must never become struct fields, so
         // member callees are handled here without walking the callee node.
         if let Expression::StaticMemberExpression(m) = &it.callee {
-            if let Some((root, segs)) = member_chain(&m.object) {
-                if self.is_own(&root) {
-                    let p = path_of(&root, &segs);
-                    self.out.known_paths.insert(p.clone());
-                    let method = m.property.name.as_str();
-                    let idx = segs.iter().position(|s| matches!(s, Seg::IndexNum));
-                    match idx {
-                        // Method called ON A NUMERICALLY-INDEXED ELEMENT
-                        // (`list[i].trim()`): the element is a string and the
-                        // collection is an array. A dynamically-keyed receiver
-                        // (`map[k].trim()`) says nothing about the container.
-                        Some(pos) => {
-                            if STRING_METHODS.contains(&method)
-                                || STRONG_ARRAY_METHODS.contains(&method)
-                            {
-                                self.out.array_paths.insert(path_of(&root, &segs[..pos]));
-                            }
-                            if STRING_METHODS.contains(&method) {
-                                self.out.string_paths.insert(path_of(&root, &segs[..=pos]));
-                            }
+            // A2 (closure evidence): an ITER-method callback binds the
+            // element — the callback body is walked with its plain-identifier
+            // parameters rooted at the container's ELEMENT path, so
+            // `xs.some(r => r.ID === "2014010")` types `xs[].ID` and the
+            // container lifts to `Vec<struct>`. `reduce`/`reduceRight` bind
+            // an ACCUMULATOR first and stay out; `sort` binds two elements;
+            // every other member binds exactly one.
+            let receiver_own = self.own_chain(&m.object);
+            let mut callback_frame: Option<std::collections::HashMap<String, String>> = None;
+            if let Some((root, segs)) = &receiver_own {
+                let p = path_of(root, segs);
+                self.out.known_paths.insert(p.clone());
+                let method = m.property.name.as_str();
+                let idx = segs.iter().position(|s| matches!(s, Seg::IndexNum));
+                match idx {
+                    // Method called ON A NUMERICALLY-INDEXED ELEMENT
+                    // (`list[i].trim()`): the element is a string and the
+                    // collection is an array. A dynamically-keyed receiver
+                    // (`map[k].trim()`) says nothing about the container.
+                    Some(pos) => {
+                        if STRING_METHODS.contains(&method)
+                            || STRONG_ARRAY_METHODS.contains(&method)
+                        {
+                            self.out.array_paths.insert(path_of(root, &segs[..pos]));
                         }
-                        None => {
-                            if STRONG_ARRAY_METHODS.contains(&method) {
-                                self.out.array_paths.insert(p);
-                            } else if STRING_METHODS.contains(&method) {
-                                self.out.string_paths.insert(p);
-                            }
-                            // AMBIGUOUS_METHODS (slice/indexOf/includes/...)
-                            // intentionally carry no evidence.
-                            let _ = AMBIGUOUS_METHODS;
+                        if STRING_METHODS.contains(&method) {
+                            self.out.string_paths.insert(path_of(root, &segs[..=pos]));
                         }
                     }
-                    // register the receiver's own chain (fields of x.f etc.)
-                    self.register_chain(&root, &segs);
+                    None => {
+                        if STRONG_ARRAY_METHODS.contains(&method) {
+                            self.out.array_paths.insert(p.clone());
+                        } else if STRING_METHODS.contains(&method) {
+                            self.out.string_paths.insert(p.clone());
+                        }
+                        // AMBIGUOUS_METHODS (slice/indexOf/includes/...)
+                        // intentionally carry no evidence.
+                        let _ = AMBIGUOUS_METHODS;
+                        if ITER_CALLBACK_METHODS.contains(&method) {
+                            callback_frame = it
+                                .arguments
+                                .first()
+                                .and_then(|a| a.as_expression())
+                                .and_then(|cb| Self::iter_params(cb, method))
+                                .map(|params| params.into_iter().map(|n| (n, p.clone())).collect());
+                        }
+                    }
                 }
+                // register the receiver's own chain (fields of x.f etc.)
+                self.register_chain(root, segs);
             }
             self.visit_expression(&m.object);
-            for arg in &it.arguments {
-                if let Some(e) = arg.as_expression() {
-                    self.visit_expression(e);
+            for (i, arg) in it.arguments.iter().enumerate() {
+                let Some(e) = arg.as_expression() else {
+                    continue;
+                };
+                if i == 0 && callback_frame.is_some() {
+                    if let Some(frame) = callback_frame.take() {
+                        self.callback_roots.push(frame);
+                        self.visit_expression(e);
+                        self.callback_roots.pop();
+                        continue;
+                    }
                 }
+                self.visit_expression(e);
             }
             return;
         }
@@ -871,8 +1048,10 @@ impl<'b> Visit<'b> for ShapeProbe {
     }
 
     fn visit_return_statement(&mut self, it: &ReturnStatement<'b>) {
-        if let Some(arg) = &it.argument {
-            self.note_target("ret", arg);
+        if self.closure_depth == 0 {
+            if let Some(arg) = &it.argument {
+                self.note_target("ret", arg);
+            }
         }
         oxc::ast_visit::walk::walk_return_statement(self, it);
     }
@@ -892,7 +1071,7 @@ mod tests {
         let ret = Parser::new(&alloc, src, SourceType::default()).parse();
         assert!(!ret.fatal_error, "parse failed: {src}");
         let names: Vec<String> = params.iter().map(|s| s.to_string()).collect();
-        let mut p = ShapeProbe::new(&names);
+        let mut p = ShapeProbe::new(&names, HashSet::new());
         for stmt in &ret.program.body {
             p.visit_statement(stmt);
         }
@@ -970,7 +1149,7 @@ mod tests {
 
     #[test]
     fn optional_chain_tail_keeps_the_shape() {
-        // R33: `?.` marks nullability only — the chain must keep expanding on
+        // R14: `?.` marks nullability only — the chain must keep expanding on
         // both sides of the link, or every field AFTER the first `?.` is lost
         // from the struct shape (`a?.b.c` used to yield nothing at all).
         let out = probe("const y = x?.a.b;", &["x"]);
@@ -1016,6 +1195,124 @@ mod tests {
         assert!(
             out.literal_evidence.is_empty(),
             "never guess from a bare key"
+        );
+    }
+
+    /// A2 (closure evidence): the iter-callback binds the ELEMENT — the
+    /// callback body's reads register on the container's element path, the
+    /// same path the indexed form produces, so the container lifts from
+    /// `Vec<⊥>` to `Vec<struct>` (the eop019Resp.Results shapes).
+    #[test]
+    fn iter_callback_reads_typethe_container_elements() {
+        // `resp.Results.some(r => r.ID === "2014010")` — the strict compare
+        // fixes `resp.Results[].ID` as Str and the method itself proves the
+        // array.
+        let out = probe(
+            r#"const ok = resp.Results.some(r => r?.ID === "2014010");"#,
+            &["resp"],
+        );
+        assert!(out.array_paths.contains("resp.Results"));
+        assert!(has_ev(&out, "resp.Results[].ID", Ty::Str));
+        assert!(
+            out.paths
+                .get("resp.Results[]")
+                .is_some_and(|s| s.contains("ID"))
+        );
+        // The callback parameter itself never becomes a host name — no
+        // phantom `r` path.
+        assert!(out.known_paths.iter().all(|p| !p.starts_with("r.")));
+        // A function-expression callback and an indexed WRITE inside a
+        // forEach body — both route to the element path.
+        let out = probe(r#"xs.forEach(function(x) { x.done = true; });"#, &["xs"]);
+        assert!(out.array_paths.contains("xs"));
+        assert!(out.paths.get("xs[]").is_some_and(|s| s.contains("done")));
+
+        // sort binds TWO elements — both parameters rewrite.
+        let out = probe(r#"xs.sort((a, b) => a.n - b.n);"#, &["xs"]);
+        assert!(out.paths.get("xs[]").is_some_and(|s| s.contains("n")));
+        assert!(has_ev(&out, "xs[].n", Ty::I64));
+
+        // reduce binds an ACCUMULATOR first — the whole method stays out
+        // (no frame; its parameters' reads are not element evidence).
+        let out = probe(r#"const t = xs.reduce((acc, v) => acc + v.n, 0);"#, &["xs"]);
+        assert!(out.known_paths.iter().all(|p| !p.contains("acc")));
+
+        // A nested: a callback whose member chain reads another container
+        // still types the host names normally.
+        let out = probe(
+            r#"list.forEach(x => { const n = x.num - order.fee; });"#,
+            &["list", "order"],
+        );
+        assert!(out.paths.get("list[]").is_some_and(|s| s.contains("num")));
+        assert!(has_ev(&out, "order.fee", Ty::I64));
+    }
+
+    /// A2: a closure is HOST evidence (the translate side hoists it inline),
+    /// except the two hoist spellings — a function DECLARATION and a
+    /// declarator's block-bodied arrow — which A1 registers separately.
+    /// Their bodies must never leak names or chains into the host probe.
+    #[test]
+    fn closures_are_host_evidence_except_the_hoist_spellings() {
+        // An inline callback closes over the host's names — inside it, the
+        // host root still registers.
+        let out = probe(
+            r#"list.forEach(x => { const n = order.deep.field; });"#,
+            &["list", "order"],
+        );
+        assert!(
+            out.paths
+                .get("order.deep")
+                .is_some_and(|s| s.contains("field"))
+        );
+
+        // A nested function DECLARATION is a hoist unit — its body is NOT
+        // host evidence (no `sub`-rooted paths, and its locals never leak).
+        let out = probe(
+            "function sub(q) { const z = q.helper.field; }\nconst a = order.x;",
+            &["order"],
+        );
+        assert!(
+            out.known_paths
+                .iter()
+                .all(|p| !p.starts_with("q.") && !p.starts_with("z"))
+        );
+        assert!(out.known_paths.contains("order.x"));
+
+        // A declarator's BLOCK-bodied arrow is a hoist unit; a CONCISE arrow
+        // is an expression and stays host evidence.
+        let out = probe(
+            "const f = (q) => { const z = q.a.b; return z; };\nconst g = (q) => q.c.d;",
+            &[],
+        );
+        assert!(
+            out.known_paths.iter().all(|p| !p.starts_with("q.")),
+            "block arrow is a hoist unit"
+        );
+        // The concise arrow's parameter is not a host name either — its body
+        // IS host evidence but roots on names the host owns, and `q` is not
+        // one of them. A host-rooted read inside the concise body registers.
+        let out = probe("const g = (q) => order.e.f + q;", &["order"]);
+        assert!(out.paths.get("order.e").is_some_and(|s| s.contains("f")));
+    }
+
+    #[test]
+    fn closure_return_completes_the_closure_not_the_host() {
+        // `attributes.map(a => ({..}))` — the element object shapes the
+        // ELEMENT, never the host fn's ret (接‌口订单修改 createAttrList:
+        // the host ret is the mapped ARRAY and the phantom element-object
+        // ret used to conflict with it).
+        let out = probe(
+            r#"const out = attributes.map(a => ({ name: a.n, code: a.c }));"#,
+            &["attributes"],
+        );
+        assert!(
+            out.paths
+                .get("attributes[]")
+                .is_some_and(|s| s.contains("n") && s.contains("c"))
+        );
+        assert!(
+            !out.literal_evidence.iter().any(|(p, _)| p == "ret"),
+            "a closure's return must never shape the host ret"
         );
     }
 }

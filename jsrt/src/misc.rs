@@ -424,6 +424,34 @@ pub fn js_template_stringify(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
+/// `xs.flat()` — Array.prototype.flat with the omitted-argument depth (1):
+/// each ARRAY element splices its contents in one level, every non-array
+/// element passes through verbatim (holes read as null and survive as null
+/// elements — no elision, matching the engine behaviour over JSON values).
+///
+/// Depth-1 only: the translator rejects `flat(n)` at the call site, so no
+/// deeper recursion exists to name. Lenient per the crate rule: a non-array
+/// receiver (JS would throw TypeError) collapses to the empty array —
+/// every translated call site guards the receiver with `|| []` first, so
+/// the branch reads "absent list flattens to empty", the natural corpus
+/// meaning.
+/// ES: 23.1.3.13 Array.prototype.flat ( [ depth ] ) — depth 1 only (the
+/// omitted-argument default the corpus shapes use); the clause number is
+/// anchored to flatMap's 23.1.3.14 (adjacent properties, flat listed first).
+pub fn flat(v: &serde_json::Value) -> serde_json::Value {
+    let Some(items) = v.as_array() else {
+        return serde_json::Value::Array(Vec::new());
+    };
+    let mut out: Vec<serde_json::Value> = Vec::with_capacity(items.len());
+    for el in items {
+        match el.as_array() {
+            Some(inner) => out.extend(inner.iter().cloned()),
+            None => out.push(el.clone()),
+        }
+    }
+    serde_json::Value::Array(out)
+}
+
 /// JSON-escape a string body WITHOUT the surrounding quotes (`"` -> `\"`,
 /// `\` -> `\\`, the five short control escapes, everything else verbatim).
 /// Kept char-for-char identical to the handwritten corpus twin it replaces.
@@ -501,5 +529,22 @@ mod tests {
         assert_eq!(out["k"][1], json!(12));
         assert_eq!(out["k"][2], json!(true));
         assert_eq!(out["k"][3], json!(null));
+    }
+
+    #[test]
+    fn flat_splices_one_level_and_keeps_scalars() {
+        use serde_json::json;
+        // Mixed nest: arrays splice their contents, scalars pass through.
+        assert_eq!(
+            flat(&json!([[1, 2], "a", [null], [], {"k": 1}])),
+            json!([1, 2, "a", null, {"k": 1}])
+        );
+        // Depth 1 only: the inner [3] survives whole.
+        assert_eq!(flat(&json!([[[3]]])), json!([[3]]));
+        // Empty list stays empty; absent/non-array receivers collapse the
+        // lenient way (every translated site guards with `|| []`).
+        assert_eq!(flat(&json!([])), json!([]));
+        assert_eq!(flat(&serde_json::Value::Null), json!([]));
+        assert_eq!(flat(&json!({"k": 1})), json!([]));
     }
 }

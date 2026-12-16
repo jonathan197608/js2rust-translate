@@ -124,6 +124,10 @@ pub struct ProgramInput<'a, 'p> {
     /// config names this route. The destructured binding deserializes into
     /// the generated struct and the fn's error channel switches to JsError.
     pub typed_entry: Option<&'a crate::config::TypedEntrySpec>,
+    /// M3 emission switch: hoisted helper fns inside this file carry
+    /// `Result<.., JsError>` when true (the entry's channel is decided by
+    /// the caller). Legacy String bodies convert in via `From<String>`.
+    pub js_error_channel: bool,
 }
 
 /// Translate the whole route program: find `export async function route(...)`,
@@ -182,6 +186,7 @@ pub fn translate_program(input: ProgramInput<'_, '_>) -> Result<String, Translat
         helper_writebacks,
         is_func,
         typed_entry,
+        js_error_channel,
     } = input;
     let mut ctx = RouteCtx::new(rel_path, source, projection_struct);
     ctx.is_func_entry.set(is_func);
@@ -193,6 +198,8 @@ pub fn translate_program(input: ProgramInput<'_, '_>) -> Result<String, Translat
     if let Some(spec) = typed_entry {
         ctx = ctx.with_typed_entry(spec.clone());
     }
+    // M3: record the emission channel so hoisted helpers pick it up.
+    ctx.js_error_channel.set(js_error_channel);
     if let Some(caps) = helper_captures {
         ctx.helper_captures = caps.clone();
     }
@@ -283,9 +290,21 @@ pub fn translate_program(input: ProgramInput<'_, '_>) -> Result<String, Translat
         // callees through the pre-frame table.
         let plans = crate::rust_translator::nested_fn::plan_nested(f);
         let nested_wbs = crate::rust_translator::nested_fn::nested_writeback_table(&plans, source);
+        // P3-3c-2: the entry's artifact-side owner name — the same unique
+        // name emit_hoisted parents its children under (single computation,
+        // one ground truth).
+        let entry_owner = symbol_table
+            .map(|st| st.entry_unique_name(rel_path, route_name))
+            .unwrap_or_default();
         // Single definition — see `install_body_hints` (the helper and
         // hoisted nested-fn paths call the same thing).
-        install_body_hints(&ctx, Some(&f.params), &body.statements, &nested_wbs);
+        install_body_hints(
+            &ctx,
+            Some(&f.params),
+            &body.statements,
+            &nested_wbs,
+            &entry_owner,
+        );
     }
 
     if is_func {
@@ -470,6 +489,11 @@ pub fn translate_program(input: ProgramInput<'_, '_>) -> Result<String, Translat
     } else if !body_never {
         if ctx.is_func_entry.get() {
             out.push_str("    Ok(serde_json::Value::Null)\n");
+        } else if ctx.js_error_channel.get() {
+            // M3: the fell-through route error rides the JsError channel too.
+            out.push_str(
+                "    Err(js2rust_bridge::JsError::from(\"route fell through without a return (undefined route)\".to_string()))\n",
+            );
         } else {
             out.push_str(
                 "    Err(\"route fell through without a return (undefined route)\".to_string())\n",

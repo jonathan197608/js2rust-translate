@@ -61,6 +61,27 @@ pub enum LibParamTy {
     Bool,
     Json,
     VecStr,
+    /// An optional numeric parameter (`Option<i64>`): a `= null` JS default
+    /// (R46). Presence tests map to is_some/is_none; arithmetic unwraps or
+    /// defaults per the JS null-branch.
+    OptNum,
+    /// An optional JSON parameter (`Option<&serde_json::Value>`): a lib fn
+    /// whose JS body only falls back to a default (`obj ?? {}` —
+    /// sync.js filterParams, task-164). The binding materializes as an
+    /// owned `Value` (Some -> the value, None -> Null = undefined's Value
+    /// carrying), so the body's nullish defaults read the Value-domain
+    /// coalesce arm — no new VarKind.
+    OptJson,
+    /// P3-3c: a generic transport payload (`data: &P` where `P: Serialize`
+    /// is declared in the sig's generic prefix). The body may only
+    /// `JSON.stringify` it — serialized directly, never Value-demoted.
+    GenSer,
+    /// S3d pilot: a flipped facts-derived struct param (`extra: &S_..`).
+    /// The SIGNATURE is Value-free; the body keeps its Value-domain
+    /// lowering — the binding rehydrates a Value local from the struct
+    /// (`to_value`, a lossless round-trip for the evidenced field set,
+    /// which by D-12's naming covers every body read of the param root).
+    StructRef,
 }
 
 impl LibParamTy {
@@ -70,10 +91,15 @@ impl LibParamTy {
             "&str" | "String" | "&String" => LibParamTy::Str,
             "Option<&str>" | "Option<String>" | "&Option<String>" => LibParamTy::OptStr,
             "i64" | "u64" | "i32" | "u32" | "usize" => LibParamTy::Num,
+            // R46/4b: an optional numeric parameter arrives as `Option<i64>`
+            // when the JS body has a `= null` default (redisSet.seconds).
+            "Option<i64>" | "Option<u64>" | "Option<i32>" => LibParamTy::OptNum,
             "f64" | "f32" => LibParamTy::Float,
             "bool" => LibParamTy::Bool,
             "serde_json::Value" | "&serde_json::Value" => LibParamTy::Json,
+            "Option<&serde_json::Value>" | "Option<serde_json::Value>" => LibParamTy::OptJson,
             "&[String]" | "Vec<String>" | "&Vec<String>" => LibParamTy::VecStr,
+            t if t.trim_start_matches('&').starts_with("S_") => LibParamTy::StructRef,
             _ => return None,
         })
     }
@@ -83,10 +109,22 @@ impl LibParamTy {
             LibParamTy::Str => VarKind::Str,
             LibParamTy::OptStr => VarKind::OptStr,
             LibParamTy::Num => VarKind::Num,
+            LibParamTy::OptNum => VarKind::OptNum,
             LibParamTy::Float => VarKind::Float,
             LibParamTy::Bool => VarKind::Bool,
             LibParamTy::Json => VarKind::JsonValue,
             LibParamTy::VecStr => VarKind::VecStr,
+            // The Option shell never reaches a scope binding — the binding
+            // loop materializes OptJson as an owned Value first (None ->
+            // Null). This arm is the fallback for that invariant.
+            LibParamTy::OptJson => VarKind::JsonValue,
+            // P3-3c: the generic payload binds as a borrowed generic slot;
+            // the only supported consumer is JSON.stringify.
+            LibParamTy::GenSer => VarKind::GenericSer,
+            // S3d: the binding loop materializes the struct param as an
+            // owned Value first (to_value rehydration); this arm is the
+            // fallback for that invariant.
+            LibParamTy::StructRef => VarKind::JsonValue,
         }
     }
 }
@@ -102,6 +140,21 @@ pub struct LibSig {
     /// JS params).
     pub params: Vec<LibParam>,
     pub ret_kind: LibRetKind,
+    /// P3-3a: when `ret_kind` is `Struct { .. }`, the struct's field table
+    /// (key → artifact ty). Attached by the lib-layer driver from the
+    /// typing artifact's `StructEnv`; the ret-object-literal arm reads it
+    /// to emit the struct literal DIRECTLY (B-plan: construct-once-typed).
+    /// `None` on a Struct kind is a driver wiring error (surfaced as a
+    /// translate failure with an explicit message).
+    pub ret_struct_fields: Option<std::collections::BTreeMap<String, String>>,
+    /// P3-3c: the sig's generic type-parameter names from the `<..>` prefix
+    /// (`<P: serde::Serialize, R: serde::DeserializeOwned>` -> [P, R]);
+    /// empty for every non-generic row. The prefix itself is spliced into
+    /// `decl_text` verbatim, so the emitted signature keeps the declared
+    /// bounds. These names classify `&P` params (GenSer) and `Option<R>`
+    /// returns (Transport) — a generic name colliding with a concrete type
+    /// vocabulary is a config error.
+    pub generics: Vec<String>,
     /// The declared Rust return type text (e.g. `Option<String>`).
     pub ret_ty: String,
     /// `true` when the declared return is `Result<T, String>` — `return`
@@ -121,6 +174,10 @@ pub struct LibSig {
 /// corpus.
 pub fn parse_sig(rust_name: &str, sig: &str) -> Result<LibSig, String> {
     let s = sig.trim();
+    // P3-3c: the optional generic prefix — `<P: serde::Serialize, R:
+    // serde::DeserializeOwned>`. The text is kept VERBATIM (bounds included)
+    // for the emitted signature; the names feed the param/ret classification.
+    let (generics_decl, generics, s) = parse_generics_prefix(s)?;
     let open = s.find('(').ok_or_else(|| format!("sig missing `(`: {s}"))?;
     let mut depth = 0usize;
     let mut close = None;
@@ -161,18 +218,78 @@ pub fn parse_sig(rust_name: &str, sig: &str) -> Result<LibSig, String> {
     } else {
         (arrow.to_string(), false)
     };
-    let ret_kind = match ret_ty.as_str() {
-        "bool" => LibRetKind::Bool,
-        "i64" | "u64" | "i32" | "u32" | "usize" => LibRetKind::Num,
-        "f64" | "f32" => LibRetKind::Float,
-        "String" => LibRetKind::Str,
-        "Option<String>" => LibRetKind::OptStr,
-        "serde_json::Value" => LibRetKind::Json,
-        "Vec<String>" => LibRetKind::VecStr,
-        "serde_json::Map<String, serde_json::Value>" => LibRetKind::Map,
-        "()" => LibRetKind::Unit,
-        "Route" => LibRetKind::Route,
-        other => return Err(format!("unsupported lib return type `{other}`")),
+    let ret_kind = if let Some(inner) = ret_ty
+        .strip_prefix("Option<")
+        .and_then(|r| r.strip_suffix('>'))
+        .filter(|g| generics.iter().any(|n| n == g.trim()))
+    {
+        // P3-3c: `Option<R>` with R declared in the generic prefix — the
+        // transport pass-through; the caller-site turbofish supplies R.
+        LibRetKind::Transport {
+            generic: inner.trim().to_string(),
+        }
+    } else if let Some(g) = generics.iter().find(|g| g.as_str() == ret_ty.trim()) {
+        // A BARE `<generic>` ret would be a non-opt form — no zero value
+        // for implicit returns (same fail-closed rule as bare `S_..`).
+        return Err(format!(
+            "unsupported lib return type `{}` — spell `Option<{}>`",
+            ret_ty, g
+        ));
+    } else {
+        match ret_ty.as_str() {
+            "bool" => LibRetKind::Bool,
+            "i64" | "u64" | "i32" | "u32" | "usize" => LibRetKind::Num,
+            "f64" | "f32" => LibRetKind::Float,
+            "String" => LibRetKind::Str,
+            "Option<String>" => LibRetKind::OptStr,
+            "serde_json::Value" => LibRetKind::Json,
+            "Vec<String>" => LibRetKind::VecStr,
+            "Option<i64>" => LibRetKind::OptNum,
+            "Option<Vec<String>>" => LibRetKind::OptVecStr,
+            "serde_json::Map<String, serde_json::Value>" => LibRetKind::Map,
+            "()" => LibRetKind::Unit,
+            "Route" => LibRetKind::Route,
+            // P3-3a: a boundary-struct return. The sig spells the struct name
+            // (`S_..` / `Facet..`, either bare or `Option<..>`-wrapped); the
+            // field table is attached by the lib translation entry (from the
+            // typing facts' struct env) — parse only classifies here. `Route`
+            // stays matched above; every other capitalized single path segment
+            // is a boundary struct (the toml sig grammar has no other resident
+            // capitalized type).
+            other => {
+                let (name, opt) = match other
+                    .strip_prefix("Option<")
+                    .and_then(|s| s.strip_suffix('>'))
+                {
+                    Some(inner) => (inner.trim(), true),
+                    None => (other, false),
+                };
+                let legal = !name.is_empty()
+                    && name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && !name.contains("::");
+                if !legal || !opt && other.contains('<') {
+                    return Err(format!("unsupported lib return type `{other}`"));
+                }
+                // Fail-closed: only the opt form is legal. A bare `S_..` ret has
+                // no zero value for JS implicit-`undefined` fall-off (the
+                // declared struct has no default), so nothing faithful can
+                // lower `return;` / a missing tail — spell `Option<S_..>`.
+                if !opt {
+                    return Err(format!(
+                        "unsupported lib return type `{other}` — spell `Option<{name}>` \
+                     (the bare form has no zero value for implicit returns)"
+                    ));
+                }
+                // The Option-ness lives in the spelled type text (`ret_ty` is
+                // spliced verbatim into the emitted signature); the VALUE part
+                // of the kind carries only the struct name. Every emitted ret
+                // arm is therefore Option-shaped (`Some(..)` / `None`).
+                LibRetKind::Struct {
+                    name: name.to_string(),
+                }
+            }
+        }
     };
 
     let mut params = Vec::new();
@@ -195,8 +312,23 @@ pub fn parse_sig(rust_name: &str, sig: &str) -> Result<LibSig, String> {
             // `host: &dyn Host` — every lib fn takes it; not a JS param.
             continue;
         }
-        let kind = LibParamTy::of(&ty)
-            .ok_or_else(|| format!("unsupported lib param type `{ty}` in `{raw}`"))?;
+        let kind = match LibParamTy::of(&ty) {
+            Some(k) => k,
+            None => {
+                // P3-3c: `&P` / `P` with P declared in the generic prefix —
+                // the transport payload slot.
+                let bare = ty
+                    .trim()
+                    .trim_start_matches('&')
+                    .trim_start_matches("mut ")
+                    .trim();
+                if generics.iter().any(|g| g == bare) {
+                    LibParamTy::GenSer
+                } else {
+                    return Err(format!("unsupported lib param type `{ty}` in `{raw}`"));
+                }
+            }
+        };
         params.push(LibParam {
             name,
             ty,
@@ -224,16 +356,54 @@ pub fn parse_sig(rust_name: &str, sig: &str) -> Result<LibSig, String> {
     }
     decl_text.push(')');
     decl_text.push_str(rest);
+    // P3-3c: the generic prefix leads the emitted signature verbatim.
+    let decl_text = format!("{generics_decl}{decl_text}");
 
     Ok(LibSig {
         rust_name: rust_name.to_string(),
         decl_text,
         params,
         ret_kind,
+        // The driver (lib_layer) attaches the field table for Struct kinds
+        // after parsing — parse_sig only classifies.
+        ret_struct_fields: None,
         ret_ty,
         result_wrapped,
         is_async: true,
+        generics,
     })
+}
+
+/// P3-3c: split the optional `<..>` generic prefix off a sig. Returns the
+/// verbatim prefix text (empty when absent), the declared names, and the
+/// remainder.
+fn parse_generics_prefix(s: &str) -> Result<(String, Vec<String>, &str), String> {
+    if !s.starts_with('<') {
+        return Ok((String::new(), Vec::new(), s));
+    }
+    let mut depth = 0usize;
+    let mut close = None;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '<' => depth += 1,
+            '>' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close.ok_or_else(|| format!("sig has unbalanced generics: {s}"))?;
+    let decl = s[..=close].to_string();
+    let names: Vec<String> = split_all_top_level(&s[1..close], ',')
+        .into_iter()
+        .map(|g| g.split(':').next().unwrap_or("").trim().to_string())
+        .filter(|n| !n.is_empty())
+        .collect();
+    Ok((decl, names, s[close + 1..].trim_start()))
 }
 
 /// Split on the first `sep` that is not inside `<>` / `()` / `[]`.
@@ -277,6 +447,7 @@ fn split_all_top_level(s: &str, sep: char) -> Vec<String> {
 pub(crate) fn lib_return_expr(
     v: &super::jsvalue::JsValue,
     kind: LibRetKind,
+    ctx: &RouteCtx,
 ) -> Result<String, TranslateError> {
     use super::jsvalue::JsType;
     let code = &v.code;
@@ -345,6 +516,16 @@ pub(crate) fn lib_return_expr(
             JsType::Json => format!("{}.as_str().map(str::to_string)", code),
             _ => return Err(fail("Option<String>")),
         },
+        // S2: an optional number (`Option<i64>`): `return null` (the format
+        // guard, lowered as a Null Value / Any) is absent — None; the
+        // number path wraps in Some.
+        LibRetKind::OptNum => match v.ty {
+            JsType::Num => format!("Some({code})"),
+            JsType::OptNum => code.clone(),
+            JsType::Any => "None".to_string(),
+            JsType::Json => format!("{}.as_i64()", code),
+            _ => return Err(fail("Option<i64>")),
+        },
         LibRetKind::Json => match v.ty {
             JsType::Json => code.clone(),
             _ => v.to_json_value(),
@@ -364,8 +545,80 @@ pub(crate) fn lib_return_expr(
             JsType::Struct | JsType::Any => code.clone(),
             _ => return Err(fail("Route")),
         },
+        // P3-3a: a boundary-struct return (B-plan: construct-once-typed).
+        // The ret-position object literal was ALREADY emitted as the struct
+        // literal by the object-literal arm (`translate_object_expr`'s
+        // ret-struct branch) — pass it through. The fallback arms below
+        // cover values that lowered into the Value domain before their
+        // return position was known (a conditional `x ? {..} : null`, a
+        // passthrough param): bind once, read every field OUT typed (the
+        // shared extraction primitive), assemble the struct literal. A
+        // Value::Null (the JS `return null` exits) reads as None — the
+        // opt-form null branch; malformed PRESENT objects are a hard error.
+        LibRetKind::Struct { name } => match v.ty {
+            // The ret-position object literal was already emitted as the
+            // struct literal by the object-literal arm — the ret kind is
+            // Option-shaped (parse only admits the opt form), so wrap in
+            // Some(..).
+            JsType::Struct => format!("Some({code})"),
+            JsType::Json | JsType::Any => {
+                // The JS null/undefined exits lowered as a Null Value —
+                // the opt form's None branch (JS null on `?.` consumers
+                // reads falsy, Rust None likewise; a PRESENT-but-empty
+                // object takes the Some path below).
+                let as_json = if v.ty == JsType::Json {
+                    code.trim().to_string()
+                } else {
+                    v.to_json_value()
+                };
+                if as_json.trim() == "serde_json::Value::Null" {
+                    "None".to_string()
+                } else {
+                    let fields = ret_struct_field_table(ctx).ok_or_else(|| fail(&name))?;
+                    format!(
+                        "{{ let __boundary_ret = {};\nSome({}) }}",
+                        code,
+                        struct_literal_from_value("__boundary_ret", &name, &fields)?
+                    )
+                }
+            }
+            _ => return Err(fail(&name)),
+        },
+        // P3-3c: a transport pass-through — the body hands a polled
+        // response value to the caller-site monomorphization as `Option<R>`.
+        // The tail value is a Value-domain response (`resp.golang` /
+        // `resp`); null/undefined reads None (the JS exit paths), a present
+        // value deserializes into the site's read-set projection R. A
+        // projection mismatch is a hard error — the response shape
+        // contradicts the compiled read set.
+        LibRetKind::Transport { generic } => {
+            let as_json = match v.ty {
+                JsType::Json => code.clone(),
+                JsType::OptJson => {
+                    // `resp.field` lowered as an optional-chained leaf —
+                    // materialize the Option<Value> and null the absent case.
+                    format!("{}.unwrap_or(serde_json::Value::Null)", code)
+                }
+                // A JS `return null` / `return;` exit — the opt-form None
+                // branch (the transport's null pass-through).
+                JsType::Any => v.to_json_value(),
+                _ => return Err(fail("Option<R>")),
+            };
+            format!(
+                "{{ let __transport_ret = {as_json};\n\
+                 if __transport_ret.is_null() {{ None }} else {{ \
+                 Some(serde_json::from_value::<{generic}>(__transport_ret).map_err(|e| \
+                 format!(\"boundary transport `{generic}` does not match its read-set projection: {{e}}\"))?) }} }}"
+            )
+        }
         LibRetKind::VecStr => match v.ty {
-            JsType::VecStr | JsType::StrArr => format!("{}.to_vec()", code),
+            JsType::VecStr => code.clone(),
+            // An EMPTY array literal (`return []`, ai.js getAIOfferList
+            // task-164) lowers as the `&[]` slice reference — `.to_vec()`
+            // there is an empty element-type that cannot infer. The empty
+            // list IS `Vec::new()`.
+            JsType::StrArr if code.trim() == "&[]" => "Vec::new()".to_string(),
+            JsType::StrArr => format!("{}.to_vec()", code),
             // A JSON-rendered leaf (`res.lrange` -> `"[1,2]"`) parses back
             // into the list; a real array Value goes through `from_value`.
             // The block keeps `<expr>` evaluated exactly once.
@@ -381,6 +634,39 @@ pub(crate) fn lib_return_expr(
                 }
             ),
         },
+        // P0-4b: the optional string-list return. A NULL literal (the
+        // JS `return null` not-sampled paths) lowers as the Null Value in
+        // whichever carrier it took — test the Json rendering, not the
+        // original code text (an Any-carried null renders through
+        // to_json_value()).
+        LibRetKind::OptVecStr => {
+            let as_json = if v.ty == JsType::Json {
+                code.trim().to_string()
+            } else {
+                v.to_json_value()
+            };
+            if as_json.trim() == "serde_json::Value::Null" {
+                "None".to_string()
+            } else {
+                match v.ty {
+                    // A typed Vec<String> (the `return await getAIOfferList(..)`
+                    // tail — the awaited lib call types VecStr).
+                    JsType::VecStr => format!("Some({})", code),
+                    // An empty array literal in an optional-list slot:
+                    // `return []` is Some(empty) in JS (an array is not
+                    // null).
+                    JsType::StrArr if code.trim() == "&[]" => "Some(Vec::new())".to_string(),
+                    JsType::StrArr => format!("Some({}.to_vec())", code),
+                    // A dynamic Value (by-name dispatch): decode as the
+                    // list (non-list shapes collapse to Some(empty) — the
+                    // same lenient decode the VecStr arm established).
+                    _ => format!(
+                        "{{ let __lib_v = {jv}; Some(serde_json::from_value::<Vec<String>>(__lib_v).unwrap_or_default()) }}",
+                        jv = as_json
+                    ),
+                }
+            }
+        }
     })
 }
 
@@ -778,7 +1064,8 @@ pub fn translate_lib_fn(
     ctx.in_helper.set(true);
     ctx.in_lib.set(true);
     ctx.lib_is_async.set(sig.is_async);
-    ctx.lib_ret.set(Some(sig.ret_kind));
+    *ctx.lib_ret.borrow_mut() = Some(sig.ret_kind.clone());
+    *ctx.lib_ret_struct_fields.borrow_mut() = sig.ret_struct_fields.clone();
     ctx.lib_ret_wrapped.set(sig.result_wrapped);
     super::stmt::populate_lookups(&mut ctx, rel_path, symbol_table);
 
@@ -985,6 +1272,52 @@ pub fn translate_lib_fn(
         // (it collapsed every non-JSON text to the absent value). Params
         // that genuinely receive serialized arrays/objects always parse,
         // so the fallback never fires for them.
+        // P3-3c: a generic transport payload (`data: &P`) binds as a
+        // borrowed generic slot — no prelude decode. The only supported
+        // body use is `JSON.stringify(data)` (serialized directly).
+        if param.kind == LibParamTy::GenSer {
+            scope.declare_ref(js_name_param, VarKind::GenericSer);
+            continue;
+        }
+        // S3d pilot: a flipped struct param rehydrates a Value local — the
+        // signature is Value-free while the body keeps its Value-domain
+        // lowering byte-identical. `to_value` is lossless for the evidenced
+        // field set (D-12's naming derives the struct from the param's own
+        // body reads, so every read the body makes is a struct field); a
+        // JSON with EXTRA members marshalled at the call site silently
+        // drops them, but the body never reads beyond its evidence.
+        if param.kind == LibParamTy::StructRef {
+            let kw = if ctx.js_mut_needed(js_name_param) {
+                "let mut"
+            } else {
+                "let"
+            };
+            prelude.push_str(&format!(
+                "    {kw} {ident}: serde_json::Value = \
+                 serde_json::to_value({ident}).unwrap_or_default();\n"
+            ));
+            scope.declare(js_name_param, VarKind::JsonValue);
+            continue;
+        }
+        if param.kind == LibParamTy::OptJson {
+            // Some(&v) -> v (owned), None (the caller omitted the arg) ->
+            // Null — undefined's Value carrying. A downstream `obj ?? {}`
+            // then reads the JsonValue coalesce arm (is_null fallback),
+            // exactly the JS spelling's semantics.
+            let take = if param.ty.contains('&') {
+                // `Option<&serde_json::Value>`: match binds v: &Value —
+                // clone to the owned shadow. (`Option<serde_json::Value>`
+                // moves the value as-is.)
+                "v.clone()"
+            } else {
+                "v"
+            };
+            prelude.push_str(&format!(
+                "    let {ident}: serde_json::Value = match {ident} {{ Some(v) => {take}, None => serde_json::Value::Null }};\n"
+            ));
+            scope.declare(js_name_param, VarKind::JsonValue);
+            continue;
+        }
         if param.kind == LibParamTy::Str && used_as_json(js_name_param, body_text) {
             let kw = if ctx.js_mut_needed(js_name_param) {
                 "let mut"
@@ -1122,12 +1455,12 @@ pub fn translate_lib_fn(
         } else if sig.result_wrapped {
             format!(
                 "\x20   Ok({}) // JS implicit return (undefined)\n",
-                sig.ret_kind.default_value()
+                sig.ret_kind.clone().default_value()
             )
         } else {
             format!(
                 "\x20   {} // JS implicit return (undefined)\n",
-                sig.ret_kind.default_value()
+                sig.ret_kind.clone().default_value()
             )
         }
     };
@@ -1161,6 +1494,151 @@ pub fn translate_lib_fn(
         async_kw = async_kw,
     );
     TranslateOutcome::Translated(code)
+}
+
+// ---- P3-3a: the boundary-struct return machinery -------------------------
+
+/// The declared boundary-return struct's field table from the ctx (set at
+/// translation start when the ret kind is `Struct`). `None` is a usage
+/// error (the Struct arm consults this) — surfaced as a translate failure.
+pub(crate) fn ret_struct_field_table(
+    ctx: &RouteCtx,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    ctx.lib_ret_struct_fields.borrow().clone()
+}
+
+/// One `Value`-domain field read emitted for the DECLARED field type — the
+/// P3-3a shared typed-extraction primitive. `expr` is an `Option<&Value>`-valued
+/// expression (`g(&v, &[K("f")])`-shaped or a plain `.get("f")`); the emitted
+/// code produces exactly `field_ty`.
+///
+/// This is the same per-field shape the S-row body used internally
+/// (`j(g(&resp, &[K(..)]))`), applied at the boundary AND at call-site
+/// consumption (P3-3b) — one primitive, three consumers.
+pub(crate) fn field_typed_expr(expr: &str, field_ty: &str) -> Result<String, TranslateError> {
+    use crate::boundary_sig::{ScalarKind, Shape};
+    // The extractor is Option-shaped: `expr` is an `Option<&Value>`-valued
+    // expression, every leaf extraction below returns `Option<leaf>`. The
+    // REQUIRED/OPTIONAL spelling decides how that Option renders:
+    //
+    // * `Option<T>` keeps the extractor as-is (a JSON null / missing /
+    //   shape-mismatched leaf all read as None — every `as_*` visitor
+    //   returns None on null);
+    // * a scalar `T` materializes the absent-value default appended here —
+    //   S2B: the same defaults the Value domain's own reads always used
+    //   (`u(..).unwrap_or("")`, `..as_i64().unwrap_or(0)`); getAddressByGPS's
+    //   all-Option field set never exercised the required arm, the
+    //   pay-family flips did;
+    // * a REQUIRED struct/array/map has no default and fails closed (the
+    //   JSDoc ret-field pass mints nested shapes as `Option<Obj(..)>`
+    //   for exactly this reason).
+    fn extract(shape: &Shape, expr: &str) -> Result<String, TranslateError> {
+        Ok(match shape {
+            Shape::Scalar(ScalarKind::Str) => {
+                format!("{expr}.and_then(|v| v.as_str().map(str::to_string))")
+            }
+            Shape::Scalar(ScalarKind::I64) => format!("{expr}.and_then(|v| v.as_i64())"),
+            Shape::Scalar(ScalarKind::F64) => format!("{expr}.and_then(|v| v.as_f64())"),
+            Shape::Scalar(ScalarKind::Bool) => format!("{expr}.and_then(|v| v.as_bool())"),
+            Shape::Scalar(ScalarKind::Unit) => "()".to_string(),
+            Shape::Opt(inner) => extract(inner, expr)?,
+            // Nested structs/arrays/maps at Value depth: deserialize the
+            // leaf into the declared shape (the leaf IS a JSON subtree).
+            Shape::Struct(s) => {
+                format!("{expr}.and_then(|v| serde_json::from_value::<{s}>(v.clone()).ok())")
+            }
+            Shape::Arr(inner) => {
+                let elem = arr_elem_rust_ty(inner)?;
+                format!(
+                    "{expr}.and_then(|v| serde_json::from_value::<Vec<{elem}>>(v.clone()).ok())"
+                )
+            }
+            Shape::MapV(inner) => {
+                let elem = arr_elem_rust_ty(inner)?;
+                format!(
+                    "{expr}.and_then(|v| serde_json::from_value::<serde_json::Map<String, {elem}>>(v.clone()).ok())"
+                )
+            }
+            // Dynamic/unstructured leaves never reach here: the field table
+            // comes from a COMPLETE StructEnv struct (boundary_sig judged it).
+            Shape::Dynamic | Shape::Unstructured => {
+                return Err(TranslateError::unsupported(
+                    "lib_return_type",
+                    format!("field shape `{shape:?}` is not a boundary type"),
+                ));
+            }
+        })
+    }
+    /// Every struct name a shape names (directly or nested in
+    /// Opt/Arr/MapV): the extract emitters turbofish them
+    /// (`from_value::<S_.._data>`), so the import scan must see them (S2B).
+    fn register_named_structs(shape: &Shape) {
+        match shape {
+            Shape::Struct(s) => {
+                crate::boundary_sig::register_nested_field_struct(s);
+            }
+            Shape::Opt(inner) | Shape::Arr(inner) | Shape::MapV(inner) => {
+                register_named_structs(inner);
+            }
+            Shape::Scalar(_) | Shape::Dynamic | Shape::Unstructured => {}
+        }
+    }
+    let parsed = Shape::parse(field_ty);
+    register_named_structs(&parsed);
+    match &parsed {
+        Shape::Opt(_) => extract(&parsed, expr),
+        Shape::Scalar(ScalarKind::Unit) => Ok("()".to_string()),
+        Shape::Scalar(_) => Ok(format!("{}.unwrap_or_default()", extract(&parsed, expr)?)),
+        other => Err(TranslateError::unsupported(
+            "lib_return_type",
+            format!(
+                "field shape `{other:?}` is required (not Option-wrapped) — an extraction \
+                 default does not exist; spell `Option<…>`"
+            ),
+        )),
+    }
+}
+
+/// The owned Rust element type of an array/map-value leaf (definition-side
+/// spelling, mirrors boundary_emit::owned_rust_ty).
+fn arr_elem_rust_ty(shape: &crate::boundary_sig::Shape) -> Result<String, TranslateError> {
+    use crate::boundary_sig::{ScalarKind, Shape};
+    Ok(match shape {
+        Shape::Scalar(ScalarKind::Str) => "String".to_string(),
+        Shape::Scalar(ScalarKind::I64) => "i64".to_string(),
+        Shape::Scalar(ScalarKind::F64) => "f64".to_string(),
+        Shape::Scalar(ScalarKind::Bool) => "bool".to_string(),
+        Shape::Scalar(ScalarKind::Unit) => "()".to_string(),
+        Shape::Opt(inner) => format!("Option<{}>", arr_elem_rust_ty(inner)?),
+        Shape::Struct(s) => s.clone(),
+        _ => {
+            return Err(TranslateError::unsupported(
+                "lib_return_type",
+                format!("array/map element shape `{shape:?}` is not a boundary type"),
+            ));
+        }
+    })
+}
+
+/// Assemble a struct literal whose fields read OUT of a bound `Value`
+/// expression (the `__boundary_ret` fallback path of the Struct arm —
+/// values that lowered into the Value domain before their return position
+/// was known).
+fn struct_literal_from_value(
+    binding: &str,
+    struct_name: &str,
+    fields: &std::collections::BTreeMap<String, String>,
+) -> Result<String, TranslateError> {
+    let mut parts = Vec::with_capacity(fields.len());
+    for (key, ty) in fields {
+        let (ident, _) = crate::boundary_emit::field_ident(key);
+        let read = field_typed_expr(&format!("{binding}.get(\"{key}\")"), ty)?;
+        parts.push(format!("                {ident}: {read}"));
+    }
+    Ok(format!(
+        "{struct_name} {{\n{}\n            }}",
+        parts.join(",\n")
+    ))
 }
 
 #[cfg(test)]

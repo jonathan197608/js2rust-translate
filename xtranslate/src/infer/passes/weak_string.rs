@@ -1,8 +1,8 @@
-//! R41 weak string: whatever is left at a non-entry slot is displayable text by corpus convention. Pure move out of `sv_typing.rs` (Q1b-3); behaviour frozen.
+//! R30 weak string: whatever is left at a non-entry slot is displayable text by corpus convention. Pure move out of `sv_typing.rs` (Q1b-3); behaviour frozen.
 
 use crate::infer::typing;
 
-/// R41 (2026-12-02): the ONE default mechanism — a weak `String`.
+/// R30 (2026-12-02): the ONE default mechanism — a weak `String`.
 ///
 /// A JS value nothing could prove anything about is displayable text: that is
 /// why `JSON.stringify` needs no annotation, and why 64% of the corpus's
@@ -11,7 +11,7 @@ use crate::infer::typing;
 /// can flow through gets it: parameter, struct field, return value, local.
 ///
 /// This replaces the three passes that used to do the same job with three
-/// different triggers (⑥ uses-based fallback, R37 residual default, R40
+/// different triggers (⑥ uses-based fallback, residual default, interpolation
 /// interpolation fill). One rule, one place: no priority question remains
 /// between them, and no "no use case at all" branch has to be explained.
 ///
@@ -22,8 +22,8 @@ use crate::infer::typing;
 /// lattice bottom instead would make `apply_call_propagation` treat it as
 /// authoritative and report every numeric argument as `String ⊔ i64`.
 ///
-/// Entry parameters are no longer special-cased here: R42 types the injected
-/// scalar and the payload object first, and what R41 still sees at an entry is
+/// Entry parameters are no longer special-cased here: R29 types the injected
+/// scalar and the payload object first, and what R30 still sees at an entry is
 /// a destructured payload key — which the emitter already binds as
 /// `Option<String>`.
 #[derive(Default, Debug)]

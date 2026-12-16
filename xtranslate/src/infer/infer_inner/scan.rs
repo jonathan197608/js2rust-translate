@@ -70,6 +70,81 @@ pub(super) fn handle_decl<'b>(decl: &'b Declaration<'b>, out: &mut HashMap<Strin
     }
 }
 
+/// P3-3c-2 (nested evidence): one nested-fn declaration found in a body.
+pub(super) struct NestedFn<'b> {
+    pub js_name: String,
+    pub node: FnNode<'b>,
+}
+
+/// The nested-fn declarations of one function body — at ANY block depth
+/// (if/for/try), never descending into a nested fn's OWN body (the caller
+/// recurses per level). This mirrors the translator's `NestedDeclCollector`
+/// (`nested_fn.rs`) exactly: the two hoistable spellings only — a function
+/// declaration, and a BLOCK-bodied arrow on a plain identifier binding. A
+/// concise-bodied arrow is an expression, not a hoistable local fn, and the
+/// two sides must agree on the owner set or the artifact names miss.
+/// P3-3c-2 (per-site wires): whether the access path hangs off a
+/// wire-forwarder ROOT name (`resp.Results[]` → root `resp`).
+fn root_is_wire(wire_roots: &std::collections::HashSet<String>, p: &str) -> bool {
+    let root = p.split('.').next().unwrap_or(p);
+    wire_roots.contains(root)
+}
+
+pub(super) fn collect_nested<'a>(body: &[Statement<'a>]) -> Vec<NestedFn<'a>> {
+    struct C<'b> {
+        out: Vec<NestedFn<'b>>,
+    }
+    impl<'b> Visit<'b> for C<'b> {
+        fn visit_statement(&mut self, it: &Statement<'b>) {
+            match it {
+                Statement::FunctionDeclaration(f) => {
+                    if f.id.is_some() {
+                        let f = self.alloc(&**f);
+                        self.out.push(NestedFn {
+                            js_name: f
+                                .id
+                                .as_ref()
+                                .map(|i| i.name.to_string())
+                                .unwrap_or_default(),
+                            node: FnNode::Func(f),
+                        });
+                    }
+                }
+                Statement::VariableDeclaration(vd) => {
+                    for d in &vd.declarations {
+                        let Some(name) = d.id.get_identifier_name() else {
+                            continue;
+                        };
+                        let Some(Expression::ArrowFunctionExpression(a)) = d.init.as_ref() else {
+                            continue;
+                        };
+                        if matches!(a.body, ArrowFunctionBody::FunctionBody(_)) {
+                            let a = self.alloc(&**a);
+                            self.out.push(NestedFn {
+                                js_name: name.to_string(),
+                                node: FnNode::Arrow(a),
+                            });
+                        }
+                    }
+                }
+                // `alloc` extends the node references to the AST's own
+                // arena lifetime ('b) — the same idiom the translator's
+                // NestedDeclCollector uses.
+                _ => oxc::ast_visit::walk::walk_statement(self, it),
+            }
+        }
+        // The caller recurses into these itself — a fn's own body belongs
+        // to ITS child registration, not this scan.
+        fn visit_function(&mut self, _it: &Function<'b>, _flags: oxc::syntax::scope::ScopeFlags) {}
+        fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'b>) {}
+    }
+    let mut c = C { out: Vec::new() };
+    for s in body {
+        c.visit_statement(s);
+    }
+    c.out
+}
+
 /// A placeholder initializer: the value says "nothing yet", not a type.
 /// `let remark = ""` / `= {}` / `= []` / `= 0` / `= false` / `= null`.
 pub(super) fn is_placeholder_init(e: &Expression<'_>) -> bool {
@@ -137,6 +212,9 @@ pub(super) fn begin_fn(
     b.cur_fn_line = b.lines.line_of(start) as u32;
     b.locals.clear();
     b.path_slots.clear();
+    // R42 (Q2 gap 8): per-function throw census — start each fn clean. The
+    // collected forms are drained into InferResult at end_fn.
+    b.throw_forms.clear();
     // N7b: module-level mutable bindings are file-scoped roots, present in
     // every function of the file.
     b.seed_globals();
@@ -158,6 +236,12 @@ pub(super) fn begin_fn(
         b.ret_slot = Some(info.ret);
         let names = info.param_names.clone();
         scan_body(b, fs, stmts, expr_ret, &names);
+        // R42 (Q2 gap 8): drain this fn's throw-site census into the
+        // owner-keyed map for InferResult.
+        if !b.throw_forms.is_empty() {
+            let forms = std::mem::take(&mut b.throw_forms);
+            b.fn_throws.insert(fs.unique_name.clone(), forms);
+        }
         // Dotted declarations of LOCAL roots need the body walk first (the
         // local gets its slot there); parameter roots were handled above.
         apply_dotted_decls(b, fs, &doc_params, &names);
@@ -183,6 +267,17 @@ pub(super) fn begin_fn(
             let slot = b.new_slot(SlotRole::Param(i), &name);
             b.param_slots.push(slot);
             param_pos.push(i);
+            // R46 (batch 4a): a `= null` parameter default is authoritative
+            // nullability — the body's `if (x != null)` branch and the R28
+            // nullable wrap turn the typed slot into `Option<T>` without any
+            // call-site evidence. A non-null default (`= 0`, `= "text"`) types
+            // nothing here: the slot keeps its declaration/body evidence.
+            // (oxc 0.149: the default of a formal parameter lives in
+            // `initializer`, not in the pattern — `AssignmentPattern` is the
+            // array/object destructuring default, a different construct.)
+            if matches!(p.initializer.as_deref(), Some(Expression::NullLiteral(_))) {
+                b.slots[slot].nullable = true;
+            }
             if slots_only {
                 b.stats.params += 1;
             }
@@ -352,20 +447,34 @@ pub(super) fn scan_body(
     // evidence injection BEFORE the constraint pass, so member slots exist by
     // the time `expr_ty` walks the body.
     if let Some(stmts) = stmts {
-        let mut shape_probe = crate::infer::shape::ShapeProbe::new(param_names);
+        let mut shape_probe = crate::infer::shape::ShapeProbe::new(param_names, b.wire.js.clone());
         for stmt in stmts {
             shape_probe.visit_statement(stmt);
         }
-        // R34: classify dynamic-key sites now that the whole body (and so the
+        // R15: classify dynamic-key sites now that the whole body (and so the
         // keys' own evidence) has been seen.
         shape_probe.finish();
         let shapes = std::mem::take(&mut shape_probe.out);
 
+        // R15 second pass (Q2 gap 3): sites the scan-time evidence could not
+        // classify ride along for the post-solve pass, where the key's SOLVED
+        // type decides (string ⇒ object, numeric ⇒ array).
+        b.dyn_key_pending
+            .extend(shapes.dyn_key_pending.iter().cloned());
+
         // Path with members observed on it → the value is a struct.
+        // P3-3c-2 (per-site wires): a path rooted at a wire-forwarder
+        // response (`await golang(...)`'s local) names a PER-SITE struct —
+        // every such name is recorded for the canon pass to skip, or two
+        // endpoints' same-named fields would be merged into one wire by
+        // field-set equality alone.
         for p in &shapes.known_paths {
             let slot = b.slot_for(p);
             if shapes.paths.get(p).is_some_and(|fields| !fields.is_empty()) {
                 let name = b.struct_name(p);
+                if root_is_wire(&shapes.wire_roots, p) {
+                    b.wire_structs.insert(name.clone());
+                }
                 b.add_evidence(slot, Ty::Obj(name.clone()));
                 let fields = shapes.paths.get(p).cloned().unwrap_or_default();
                 b.structs.entry(name).or_default().extend(fields);
@@ -382,7 +491,11 @@ pub(super) fn scan_body(
                     .get(&elem_path)
                     .is_some_and(|fields| !fields.is_empty())
                 {
-                    Ty::Obj(b.struct_name(&elem_path))
+                    let elem_struct = b.struct_name(&elem_path);
+                    if root_is_wire(&shapes.wire_roots, p) {
+                        b.wire_structs.insert(elem_struct.clone());
+                    }
+                    Ty::Obj(elem_struct)
                 } else {
                     Ty::Unknown
                 };
@@ -434,12 +547,12 @@ pub(super) fn scan_body(
         //      type across all schema structs (unambiguous only).
         // Neither hit leaves the slot untouched — never guessed.
         //
-        // R43: the file-root EXACT resolution is scoped to PER-CALLER roots
+        // R36: the file-root EXACT resolution is scoped to PER-CALLER roots
         // (`shapes.per_caller_roots`): a transport wrapper's result (`order =
         // await load(code, fields)` — the shape follows THIS file's query) or
         // a member/alias of one (`data = queryOrderResp.q?.[0]`). Any other
         // root hangs off a BUSINESS callee (`payDetailResp = await
-        // payDetail(…)` — the answer shape is the callee's own, and R43's
+        // payDetail(…)` — the answer shape is the callee's own, and R36's
         // JSON.parse→Object lets the callee prove it from its body); resolving
         // THAT root against the file root is a same-name guess about a
         // different data source and goes to the approx-marked global fallback.
@@ -469,7 +582,7 @@ pub(super) fn scan_body(
                 .iter()
                 .map(|s| s.trim_end_matches("[]").to_string())
                 .collect();
-            // Two levels: the file's own projection root is EXACT (R43: only
+            // Two levels: the file's own projection root is EXACT (R36: only
             // for per-caller roots — see the comment above); the global
             // field-name table is a fallback guess — a same-named field in an
             // unrelated schema struct (business `level: "0"` vs some Int
@@ -495,9 +608,20 @@ pub(super) fn scan_body(
                 // the marker segment itself, resolve yields the CONTAINER
                 // (`Option<Vec<Obj>>`); unwrap to the element — nullability
                 // of the array belongs to the container slot, not the
-                // element. One unwrap per marker in the path covers nested
-                // arrays (`x[].a[].b`).
-                ty = crate::infer::project::elem_ty(ty, p.matches("[]").count());
+                // element. The count is the TRAILING segment's markers only:
+                // a `[]` earlier in the path (`x[].a`, the callback and
+                // indexed forms) marks a layer descend ALREADY unwrapped as
+                // resolve walked through it — stripping that again typed
+                // `x[].a` (an array-of-struct field) as the bare struct and
+                // conflicted with the shape side's own lift (routes/22
+                // attr_list: `Vec<Obj(..)>` vs `Obj(..)` on one slot).
+                // A scalar leaf carries nothing to strip and is a no-op.
+                let tail_markers = p
+                    .rsplit('.')
+                    .next()
+                    .map(|last| last.matches("[]").count())
+                    .unwrap_or(0);
+                ty = crate::infer::project::elem_ty(ty, tail_markers);
                 // S1: an EXACT resolution whose leaf is a struct-typed value
                 // pairs the corpus-side shape of this path (from access-chain
                 // + literal evidence) with the schema-side projection struct

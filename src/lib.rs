@@ -29,7 +29,10 @@
 // nested style ever gets in the way.
 #![allow(clippy::collapsible_if)]
 
+pub mod boundary_emit;
+pub mod boundary_sig;
 pub mod build_support;
+pub mod callsite_scan;
 pub mod config;
 pub mod corpus_archive;
 pub mod corpus_kinds;
@@ -45,6 +48,7 @@ pub mod pipeline;
 pub mod projection;
 pub mod report;
 pub mod route_ctors;
+pub mod rule_hits;
 pub mod runtime_globals;
 pub mod rust_translator;
 pub mod schema_parser;
@@ -52,6 +56,7 @@ pub mod semantic_survey;
 pub mod single_file;
 pub mod symbol_table;
 pub mod template_builder;
+pub mod type_gate;
 pub mod verify;
 
 pub use config::{TranslateConfig, TranslateReport};
@@ -59,7 +64,8 @@ pub use gate::{FileGateResult, GateChecker};
 pub use host_table::switch_lib_emit;
 pub use js_parser::JsFileInfo;
 pub use pipeline::{
-    LibModule, PassingFile, translate_all, translate_all_with_base, translate_lib_layer,
+    LibModule, PassingFile, translate_all, translate_all_with_base, translate_all_with_infer_type,
+    translate_lib_layer, write_projection_types,
 };
 pub use projection::{
     ProjectionNode, RustCodegen, Selection, SelectionParser, expand_selection, sanitize_struct_name,

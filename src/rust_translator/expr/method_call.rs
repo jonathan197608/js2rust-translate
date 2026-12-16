@@ -252,6 +252,41 @@ pub(super) fn translate_method_call(
         // agree; anything else (a scalar arg, a Value array) is rejected
         // rather than guessed at.
         "concat" => return translate_vec_concat(recv, args, ctx, scope),
+        // `xs.flat()` — Array.prototype.flat, depth 1 (the omitted-argument
+        // default): each array element splices its contents in one level,
+        // non-array elements pass through verbatim. The corpus receiver is
+        // always the Value-domain list — `(resp.rows || []).flat()`, ai.js
+        // getAIOfferList (task-164) — so a typed Vec<String> receiver has
+        // no nested elements to splice at all and is not an arm.
+        // `flat(n)` (a spelled depth) is NOT lowered: rejected here, the
+        // jsrt helper is depth-1 only.
+        "flat" if args.is_empty() => {
+            let src = match &recv.ty {
+                JsType::Json => method_recv(&recv.code).to_string(),
+                // A JSON-chain leaf read / optional list: absent becomes
+                // Null, whose lenient flat IS the empty array — exactly the
+                // `|| []` default the JS source always wraps the receiver
+                // in (see jsrt::misc::flat).
+                JsType::OptJson | JsType::OptStr | JsType::Any => {
+                    recv.json_leaf_truthy.clone().unwrap_or_else(|| {
+                        format!(
+                            "{}.as_ref().map_or(serde_json::Value::Null, |v| v.clone())",
+                            recv.code
+                        )
+                    })
+                }
+                other => {
+                    return Err(TranslateError::unsupported(
+                        "method_flat",
+                        format!("recv type: {}", other.name()),
+                    ));
+                }
+            };
+            return Ok(JsValue::new(
+                format!("js2rust_bridge::jsrt::misc::flat(&{src})"),
+                JsType::Json,
+            ));
+        }
         _ => {}
     }
 

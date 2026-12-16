@@ -1690,6 +1690,11 @@ fn emit_one<'a>(
         params.push((name, kind));
     }
 
+    // P3-3c-2: this body's artifact-side owner name — `qualified`
+    // (`{parent}_{local}`, the same name the hoisted fn dispatches under).
+    // Restored at the tail so the ENCLOSING body's translation keeps its
+    // own owner (children emit before the parent's body translates).
+    let saved_owner = ctx.owner_fn.replace(qualified.clone());
     // Same body pre-scan the entry and helper paths run, hoisted BEFORE the
     // prelude builds: the nested fn's own params gate their `let mut` on the
     // reassignment scan (`ctx.js_mut_needed`), so the hint sets must be
@@ -1701,6 +1706,7 @@ fn emit_one<'a>(
         Some(fd.params),
         &body.statements,
         &nested_writeback_table(&plan.nested, source),
+        &qualified,
     );
 
     // N48-2c: the write-back entries of the callees THIS body can reach —
@@ -2038,6 +2044,8 @@ fn emit_one<'a>(
     ctx.current_nested_fn.replace(saved_self);
     ctx.in_helper.set(saved_helper);
     ctx.is_func_entry.set(saved_func);
+    // P3-3c-2: hand the owner back to the enclosing body.
+    ctx.owner_fn.replace(saved_owner);
     // Batch3: the write-back suffix only governs THIS body's returns.
     ctx.writeback_suffix.replace(saved_writeback);
     // Unused-mut kill: pop this fn's write layer and discard it — every
@@ -2104,9 +2112,20 @@ fn emit_one<'a>(
     } else {
         format!("{args_kw}args")
     };
+    // M3: the hoisted helper's error channel follows the emission switch —
+    // JsError when on (legacy String bodies convert in via `From<String>`
+    // at every `?`), String otherwise (byte-identical to the pre-M3 output).
+    // F3: the helper shape (host, positional Value args, Value ret).
+    crate::rule_hits::hit("F3");
+    crate::rule_hits::hit("P8");
+    let err_ty = if ctx.js_error_channel.get() {
+        "JsError"
+    } else {
+        "String"
+    };
     let code = format!(
         "    /// Auto-translated nested fn `{js_name}` (hoisted from `{parent}`).\n\
-         \x20   async fn {rust_fn}({host_param}: &dyn Host, {args_param}: Vec<serde_json::Value>) -> Result<serde_json::Value, String> {{\n\
+         \x20   async fn {rust_fn}({host_param}: &dyn Host, {args_param}: Vec<serde_json::Value>) -> Result<serde_json::Value, {err_ty}> {{\n\
          {prelude}\
          {body_code}\
          {implicit_ret}\
@@ -2117,6 +2136,7 @@ fn emit_one<'a>(
         rust_fn = rust_fn,
         host_param = host_param,
         args_param = args_param,
+        err_ty = err_ty,
         prelude = prelude,
         body_code = body_code,
         implicit_ret = implicit_ret,

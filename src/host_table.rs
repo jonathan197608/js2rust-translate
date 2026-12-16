@@ -51,6 +51,21 @@ pub enum Arg {
     JsonRef,
     Extra,   // &str / ArgMarshal::Extra
     DynArgs, // Vec<serde_json::Value> / ArgMarshal::DynArgs (run_fn_dyn only)
+    // P3-3c-2: a transport-sig payload slot (`data: &P` — `P: Serialize`).
+    // The param position this tag marks is consumed by lib_facade_call's
+    // TRANSPORT arm only: every call site monomorphizes P itself (a
+    // per-site struct literal / a typed payload var / `()` for null), so
+    // no Value marshalling ever happens on this slot. Any other consumer
+    // seeing this tag is an internal inconsistency (fail-closed).
+    GenSer,
+    // S3d pilot: a flipped facts-derived lib param (`extra: &S_..`). The
+    // facade call site DESERIALIZES the Value-domain argument
+    // (`from_value::<S_..>(..).unwrap_or_default()` — all-Option fields,
+    // verified at derive); the callee's body rehydrates a Value local.
+    // The struct NAME rides `NativeFn::param_structs` by index (this tag
+    // is dataless). Sync rows only (the resolve step rejects an async
+    // `param_structs` row).
+    StructRef,
 }
 
 /// Return type.
@@ -66,6 +81,13 @@ pub enum Ret {
     F64,     // f64 (sync only)
     VecStr,  // Vec<String> (sync only)
     OptJson, // Option<serde_json::Value> (sync only)
+    // P0-4b: an optional string-list return (`Option<Vec<String>>`, sync
+    // only) — sampleAIOfferList's null-when-not-sampled shape.
+    OptVecStr,
+    // S1b: an optional number return (`Option<i64>` — JSDoc `number|null`,
+    // sync or async). getAgeFromIDCard's derived ret: the sig-retirement
+    // path surfaced it (the spelling was impossible before).
+    OptNum,
 }
 
 impl Ret {
@@ -83,6 +105,8 @@ impl Ret {
             Ret::F64 => "F64",
             Ret::VecStr => "VecStr",
             Ret::OptJson => "OptJson",
+            Ret::OptVecStr => "OptVecStr",
+            Ret::OptNum => "OptNum",
         }
     }
 }
@@ -128,6 +152,30 @@ pub struct NativeFn {
 
     // is_host_fn
     pub is_host: bool, // in is_host_fn set?
+
+    /// 4b: which params (after `host`, parallel to `args`) the Rust sig
+    /// takes as `Option<..>` — an R46-derived lib signature
+    /// (`seconds: Option<i64>`). The facade marshalling wraps `Some(..)`
+    /// there; empty/false keeps the historical behaviour.
+    pub param_opt: &'static [bool],
+
+    /// P3-3a: the boundary struct name a lib row's sig return spells
+    /// (`ret_boundary_struct`, the parallel field of `ret` — which stays
+    /// `Json`). The facade answers `Result<Option<S_..>, String>`; the
+    /// call-site marshalling serializes it back into the Value domain
+    /// until P3-3b flips consumers typed. Empty string = not a boundary
+    /// row.
+    pub ret_boundary_struct: &'static str,
+    /// P3-3c: a transport sig row (`<P: Serialize, R: DeserializeOwned>`
+    /// with an `Option<R>` return). The call sites monomorphize the
+    /// generics per site once the row flips (A2); the per-site R evidence
+    /// comes from the typing artifact's `(owner, var)` locals. Mutually
+    /// exclusive with a non-empty `ret_boundary_struct`.
+    pub ret_transport: bool,
+    /// S3d pilot: the flipped param struct names, INDEX-ALIGNED to `args`
+    /// (empty string = not flipped). `lib_facade_call`'s StructRef arm
+    /// reads the name by argument index.
+    pub param_structs: &'static [(usize, &'static str)],
 }
 
 // ============================================================================
@@ -147,6 +195,10 @@ pub struct AwaitedCall {
     pub method: String,
     /// Per-argument marshalling; arg i must match (missing args → error).
     pub args: Vec<Arg>,
+    /// 4b: whether the TARGET fn's Rust parameter i (after `host`) is an
+    /// `Option<..>` — an R46-derived lib sig (`seconds: Option<i64>`); false
+    /// (or index out of range) keeps the historical non-optional marshalling.
+    pub param_opt: Vec<bool>,
     /// `JsType` variant name of the returned value.
     pub ret: String,
     /// JS source module the fn comes from (doc comment only).
@@ -260,6 +312,43 @@ pub struct NativeKb {
     route_struct_name: String,
 }
 
+/// Whether each sig parameter (after `host`) is an `Option<..>`. A tiny
+/// balanced-`<>` split of the param list — the sig grammar `parse_sig`
+/// accepts has no tuples or fn pointers, so commas only appear at depth 0.
+fn sig_param_opt(sig: &str) -> Vec<bool> {
+    let Some(open) = sig.find('(') else {
+        return Vec::new();
+    };
+    let close = sig[open..].find(')').map(|i| open + i).unwrap_or(sig.len());
+    let mut depth = 0i32;
+    let mut params = Vec::new();
+    let mut cur = String::new();
+    for ch in sig[open + 1..close].chars() {
+        match ch {
+            '<' => {
+                depth += 1;
+                cur.push(ch);
+            }
+            '>' => {
+                depth -= 1;
+                cur.push(ch);
+            }
+            ',' if depth == 0 => {
+                params.push(cur.clone());
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    params.push(cur);
+    // Skip the `host` param; the rest carry Option-ness by their type text.
+    params
+        .iter()
+        .skip(1)
+        .map(|p| p.contains("Option<"))
+        .collect()
+}
+
 impl NativeKb {
     /// Build the knowledge base from the project's `[host]` config section.
     /// `route_struct_name` is `[route_struct] name` — the Rust type the
@@ -267,10 +356,8 @@ impl NativeKb {
     /// (`[host] decl_files`), whose `@function` blocks the primitive rows are
     /// derived from (M2b); `None` = derive nothing.
     pub fn from_config(cfg: &HostConfig, route_struct_name: &str, decl_text: Option<&str>) -> Self {
-        let fns = from_entries(&crate::config::merged_host_fns(
-            &cfg.native_functions,
-            decl_text,
-        ));
+        let merged = crate::config::merged_host_fns(&cfg.native_functions, decl_text);
+        let fns = from_entries(&merged);
         Self {
             route_struct_name: route_struct_name.to_string(),
             awaited: cfg
@@ -290,10 +377,21 @@ impl NativeKb {
                     let ret = c.ret.clone().unwrap_or_else(|| {
                         target.map_or_else(|| "Json".to_string(), |f| f.ret.as_str().to_string())
                     });
+                    // 4b: the target's ACTUAL Rust param Optionality comes
+                    // from its sig text (the derived `Option<i64>` params of
+                    // R46); the marshalling wraps Some(..) there.
+                    let param_opt = cfg
+                        .native_functions
+                        .iter()
+                        .find(|e| e.rust_name == c.method)
+                        .and_then(|e| e.sig.as_deref())
+                        .map(sig_param_opt)
+                        .unwrap_or_default();
                     AwaitedCall {
                         js_name: c.js_name.clone(),
                         method: c.method.clone(),
                         args,
+                        param_opt,
                         ret,
                         from: c.from.clone(),
                     }
@@ -330,7 +428,20 @@ impl NativeKb {
                     },
                     target: m.target.clone(),
                     ret: m.ret.clone(),
-                    args: m.args.clone(),
+                    // Type-zero (batch 4e): an unstated `args` derives from
+                    // the merged target row — the CallMapping is a
+                    // fully-resolved view, so consumers never re-derive. A
+                    // genuinely argument-free target row is `[]`, which
+                    // reads as "no arguments" for every kind.
+                    args: if m.args.is_empty() {
+                        merged
+                            .iter()
+                            .find(|e| e.rust_name == m.target)
+                            .map(|e| e.args.clone())
+                            .unwrap_or_default()
+                    } else {
+                        m.args.clone()
+                    },
                     parts: m
                         .parts
                         .iter()
@@ -741,6 +852,8 @@ pub fn parse_arg(name: &str) -> Arg {
         "JsonOwned" => Arg::JsonOwned,
         "JsonRef" => Arg::JsonRef,
         "Extra" => Arg::Extra,
+        "GenSer" => Arg::GenSer,
+        "StructRef" => Arg::StructRef,
         "DynArgs" => Arg::DynArgs,
         _ => Arg::Str,
     }
@@ -757,6 +870,8 @@ fn parse_ret(name: &str) -> Ret {
         "F64" => Ret::F64,
         "VecStr" => Ret::VecStr,
         "OptJson" => Ret::OptJson,
+        "OptVecStr" => Ret::OptVecStr,
+        "OptNum" => Ret::OptNum,
         _ => Ret::Bool,
     }
 }
@@ -807,6 +922,29 @@ pub fn from_entries(entries: &[crate::config::NativeFnEntry]) -> Vec<NativeFn> {
                         .collect::<Vec<Arg>>()
                         .into_boxed_slice(),
                 ),
+                param_opt: Box::leak(
+                    e.sig
+                        .as_deref()
+                        .map(sig_param_opt)
+                        .unwrap_or_default()
+                        .into_boxed_slice(),
+                ),
+                ret_boundary_struct: e
+                    .ret_boundary_struct
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| leak_str(s.to_string()))
+                    .unwrap_or(""),
+                ret_transport: e.ret_transport,
+                param_structs: Box::leak(
+                    e.param_structs
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, s)| !s.is_empty())
+                        .map(|(i, s)| (i, leak_str(s.clone())))
+                        .collect::<Vec<(usize, &str)>>()
+                        .into_boxed_slice(),
+                ),
                 ret: parse_ret(&e.ret),
                 r#async: e.r#async,
                 section: e
@@ -848,6 +986,13 @@ fn arg_to_rust_type(arg: Arg) -> &'static str {
         Arg::Float => "f64",
         Arg::Bool | Arg::OptBool => "bool",
         Arg::DynArgs => "Vec<serde_json::Value>",
+        // P3-3c-2: transport rows are lib-layer only (their `sig` text is
+        // spliced verbatim); a Host trait method never carries a generic
+        // payload slot.
+        Arg::GenSer => "serde_json::Value",
+        // S3d pilot: flipped lib-layer struct params (their `sig` text is
+        // spliced verbatim); a Host trait method never appears for them.
+        Arg::StructRef => "serde_json::Value",
     }
 }
 
@@ -865,6 +1010,8 @@ fn ret_to_rust_type(ret: Ret, struct_name: &str) -> String {
         Ret::F64 => "f64".to_string(),
         Ret::VecStr => "Vec<String>".to_string(),
         Ret::OptJson => "Option<serde_json::Value>".to_string(),
+        Ret::OptVecStr => "Option<Vec<String>>".to_string(),
+        Ret::OptNum => "Option<i64>".to_string(),
     }
 }
 
@@ -1020,6 +1167,9 @@ mod tests {
             args: args.iter().map(|s| s.to_string()).collect(),
             ret: ret.to_string(),
             r#async: true,
+            async_deferred: false,
+            ret_boundary_struct: None,
+            ret_transport: false,
             section: None,
             doc: Vec::new(),
             params: Vec::new(),
@@ -1029,6 +1179,7 @@ mod tests {
             tz_offset_sec: None,
             sig: None,
             absent_sentinels: std::collections::BTreeMap::new(),
+            param_structs: Vec::new(),
         }
     }
 

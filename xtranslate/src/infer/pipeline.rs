@@ -11,7 +11,9 @@ pub(crate) fn run_stage_b(
     corpus: &std::path::Path,
     files: &[(String, String)],
     cli: &Cli,
-) -> Result<(), String> {
+) -> Result<std::collections::BTreeMap<String, js2rust::type_gate::FnDefects>, String> {
+    // (M1) returns the per-function defect table so the codegen driver can
+    // run the type gate in-process; the CLI ignores it.
     let st = js2rust::symbol_table::build(&cfg.corpus, &corpus.to_string_lossy());
     let cfiles: Vec<engine::CorpusFile> = files
         .iter()
@@ -22,13 +24,36 @@ pub(crate) fn run_stage_b(
         .collect();
 
     let bounds = dynamic::mark(&st, &cfiles);
-    // Projection layer source: the codegen's schema-expanded structs.
-    let types_path = cli.types_rs.clone().unwrap_or_else(|| {
+    // Projection layer source: the codegen's schema-expanded structs. The
+    // path recorded in the artifact is config-RELATIVE so the build.rs seat
+    // (absolute manifest dir) and the CLI seat (relative config) emit the
+    // same text — `--check` compares byte for byte.
+    let types_path = cli
+        .types_rs
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("src/gen/types.rs"));
+    let types_path = if types_path.is_absolute() {
+        // keep the absolute form for READING (the build seat may not run in
+        // the corpus dir) but record the canonical relative spelling via the
+        // config-relative base.
+        let _ = &types_path;
+        types_path
+    } else {
         cli.config
             .parent()
-            .map(|p| p.join("src/gen/types.rs"))
-            .unwrap_or_else(|| PathBuf::from("src/gen/types.rs"))
-    });
+            .map(|p| p.join(&types_path))
+            .unwrap_or(types_path.clone())
+    };
+    let types_path_display = cli
+        .config
+        .parent()
+        .map(|base| {
+            types_path
+                .strip_prefix(base)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| types_path.to_string_lossy().to_string())
+        })
+        .unwrap_or_else(|| types_path.to_string_lossy().to_string());
     let proj = std::fs::read_to_string(&types_path)
         .map(|s| project::parse_types_rs(&s))
         .unwrap_or_default();
@@ -52,39 +77,70 @@ pub(crate) fn run_stage_b(
         }
     }
 
-    let mut res = engine::infer(&st, &cfiles, &bounds.fns, &proj, schema);
+    // P3-3c-2 (per-site wires): the toml's host wire forwarders — rows
+    // whose spelled sig RETURNS `serde_json::Value` (`golang`, `java`,
+    // `funcScript`, …). Their response shape is a function of the endpoint
+    // argument, so no call-site unification is honest; the corpus-side fn
+    // (js/async.js's forwarder — same js name under the row's source file)
+    // is resolved from the symbol table into unique names.
+    let wire_rows: Vec<&js2rust::config::NativeFnEntry> = cfg
+        .host
+        .native_functions
+        .iter()
+        .filter(|e| {
+            e.js_name
+                .as_deref()
+                .is_some_and(|js| !js.is_empty())
+                // The sig's RETURN arm spells the wire: `… -> Result<
+                // serde_json::Value, String>`, or the transport generic
+                // (`<P: Serialize, R: DeserializeOwned> -> Result<Option<R>,
+                // …>`, `ret_transport`) — the A2 flip of the same rows.
+                // A Value in a PARAMETER arm (`is_empty(x: &serde_json::Value)
+                // -> bool`) is a generic tool, not a wire forwarder — its
+                // shape claim is about the input, and per-site unification
+                // of tool RESULTS stays.
+                && (e.ret_transport
+                    || e
+                        .sig
+                        .as_deref()
+                        .and_then(|s| s.rsplit("->").next())
+                        .is_some_and(|ret| ret.contains("serde_json::Value")))
+        })
+        .collect();
+    let wire = engine::WireForwarders {
+        uniques: wire_rows
+            .iter()
+            .filter_map(|e| {
+                let js = e.js_name.as_deref().expect("checked above");
+                st.fns
+                    .iter()
+                    .find(|f| f.js_name == js && f.rel_path.ends_with(&e.source))
+                    .map(|f| f.unique_name.clone())
+            })
+            .collect(),
+        js: wire_rows
+            .iter()
+            .filter_map(|e| e.js_name.as_deref().map(str::to_string))
+            .collect(),
+    };
+    println!(
+        "wire forwarders (per-site, no unification): {}",
+        wire.uniques.len()
+    );
+
+    let mut res = engine::infer(&st, &cfiles, &bounds.fns, &wire, &proj, schema);
     let mut shapes = res.structs.clone();
     // Equality graph + directed call-result flows (see typing::solve_with_flows):
     // a call result's type flows into the consumer and never back, so a consumer
     // that also holds an object cannot retype the callee's signature.
-    let (mut solved, _solve_problems, roots, flows_rounds) =
+    let (mut solved, _solve_problems, mut roots, flows_rounds) =
         typing::solve_with_flows(&mut res.slots, &res.eqs, &res.flows, &mut shapes);
     let flows_edges = res.flows.len();
 
-    // ④ Nullability (`??` / `?.` / `== null`): a class marked nullable becomes
-    // `Option<inner>` once its inner type is known. An unknown class stays
-    // unknown — nullability alone never invents a type.
-    let mut class_nullable = vec![false; solved.len()];
-    for (i, slot) in res.slots.iter().enumerate() {
-        if slot.nullable {
-            let r = roots[i];
-            class_nullable[r] = true;
-        }
-    }
-    let mut nullable_wrap: Vec<Option<typing::Ty>> = vec![None; solved.len()];
-    for (i, ty) in solved.iter().enumerate() {
-        let r = roots[i];
-        if r != i || !class_nullable[r] || nullable_wrap[r].is_some() {
-            continue;
-        }
-        nullable_wrap[r] = typing::nullable_of(ty);
-    }
-    let nullable_applied = nullable_wrap.iter().filter(|w| w.is_some()).count();
-    for i in 0..solved.len() {
-        if let Some(Some(t)) = nullable_wrap.get(roots[i]).cloned() {
-            solved[i] = t;
-        }
-    }
+    // ④ Nullability (`??` / `?.` / `== null`, R28/R46): a class marked
+    // nullable becomes `Option<inner>` once its inner type is known. An
+    // unknown class stays unknown — nullability alone never invents a type.
+    let nullable_applied = nullable_sweep(&mut solved, &roots, &res.slots);
 
     // Directional call-chain propagation: parameters are NOT unified with
     // arguments. A parameter keeps its authoritative type (JSDoc / internal
@@ -99,7 +155,13 @@ pub(crate) fn run_stage_b(
         &mut shapes,
     );
 
-    // R21 / N3: host-call reverse inference. A field read off a host result
+    // R46 follow-up: propagation may type a nullable class AFTER the first
+    // sweep — an optionless parameter with no internal evidence (only call
+    // sites) was still `Unknown` at the sweep, so the candidate that just
+    // landed needs the Option wrap too (redisSet.seconds).
+    nullable_sweep(&mut solved, &roots, &res.slots);
+
+    // R32 / N3: host-call reverse inference. A field read off a host result
     // (`res.errmsg` where `res = await golang(...)`) is typed by the SAME
     // field of the SAME callee in every other function: one site's scalar
     // usage (comparison / arithmetic / template) types the response field
@@ -130,6 +192,21 @@ pub(crate) fn run_stage_b(
     let iter_filled = apply_iter_element_pass(&res.iter_bindings, &mut solved);
     println!("iter bindings: {iter_filled} bindings typed by container elements");
 
+    // R15 gap 3 (second pass): dynamic-key sites the scan-time evidence
+    // could not classify — re-decide by the KEY's now-solved type (string ⇒
+    // object, numeric ⇒ array; still-bottom keys prove nothing). Runs after
+    // the iter pass so keys typed by container elements are already seen.
+    let dyn2 = apply_dyn_key_second_pass(
+        &res.slots,
+        &mut solved,
+        &mut res.structs,
+        &res.dyn_key_pending,
+    );
+    println!(
+        "dyn-key second pass: {} obj / {} array / {} unresolved",
+        dyn2.obj_typed, dyn2.array_typed, dyn2.unresolved
+    );
+
     // P3: a constructed root (`const x = {}` filled field by field) whose
     // field set matches a corpus typedef takes the typedef's FIELD types —
     // matched roots only (the same rule the draft's §2 uses), never a
@@ -142,16 +219,50 @@ pub(crate) fn run_stage_b(
         td_stats.matched_roots, td_stats.filled_fields
     );
 
-    // R41: the weak string, LAST. Everything above has already decided what it
+    // R30: the weak string, LAST. Everything above has already decided what it
     // can (solve, nullability, call propagation, host/req backfill, iteration
     // bindings, typedef match); whatever is still ⊥ is displayable text by the
     // corpus's own convention, so it is defaulted instead of reported. Entry
     // parameters stay ⊥ — the §4 contract owns them.
-    // R42: the entry signature first — `code` is the injected scalar, the
+    // R29: the entry signature first — `code` is the injected scalar, the
     // payload object is "some object". What is still ⊥ at an entry afterwards
-    // is a destructured payload key, which R41 reads as a weak string.
+    // is a destructured payload key, which R30 reads as a weak string.
     let entry_typed_slots = apply_entry_signature(cfg, &st, &res, &mut solved);
     let weak = apply_weak_string(&res, &mut solved);
+    // P3-3c-2 (cross-owner read propagation): a pass-through wire response
+    // takes its read set from the consumer side (return x / an argument) —
+    // after the weak default, a bridged wire local replaces its weak Opt(Str)
+    // with the consumer's borrowed struct.
+    let wire_reads = apply_wire_read_propagation(&mut res, &mut solved, &wire);
+    // D-11 (S2B): a JSDoc inline-object `@returns` declares the response
+    // struct's fields — a pass-through wire response is read only at its
+    // call sites, so the body walk leaves the struct a stub; the
+    // declaration completes it (evidence keeps winning on typed paths).
+    let jsd = apply_jsdoc_ret_fields(&mut res, &mut solved, &mut shapes);
+    // D-12 (S3c): a param whose own field evidence is COMPLETE takes its
+    // struct name (Obj(S_<owner>_<param>)) — the ret-side S2A finding
+    // mirrored onto params. Evidence wins, one ⊥ member keeps the param
+    // dynamic, and only the Param slot itself is touched (no class
+    // broadcast: the call-site argument keeps its own propagation name).
+    let pns = apply_param_struct_naming(&res.slots, &mut solved);
+    // The injected slots join the roots map as their own single-member
+    // classes (every pre-existing structure is untouched).
+    let slots_len = res.slots.len();
+    while roots.len() < slots_len {
+        roots.push(roots.len());
+    }
+    println!(
+        "wire read propagation: {} site(s) bridged, {} field(s) injected, {} held closed",
+        wire_reads.sites, wire_reads.fields, wire_reads.skipped
+    );
+    println!(
+        "jsdoc ret fields: {} row(s), {} field(s) declared ({} evidential kept, {} mismatch, {} no-struct)",
+        jsd.rows, jsd.filled, jsd.kept_evidence, jsd.mismatch, jsd.no_struct
+    );
+    println!(
+        "param naming: {} param(s) took their struct name ({} incomplete held dynamic, {} no field reads)",
+        pns.named, pns.incomplete, pns.no_fields
+    );
     println!(
         "entry signature: {} injected params (code/payload); weak string: param {} / field {} / ret {} / local {} / global {}",
         entry_typed_slots.len(),
@@ -163,8 +274,13 @@ pub(crate) fn run_stage_b(
     );
 
     // Problems are re-derived from the FINAL solved types: the weak default is
-    // what removes the residual ⊥ classes.
-    let problems = problems_from_solved(&res.slots, &solved, &roots);
+    // what removes the residual ⊥ classes. R40 (D8): local-only conflict
+    // classes are held back from `problems`/`by_kind` (statistics only in
+    // `local_only_conflicts`), matching the ticket's long-standing filter.
+    let (problems, local_only_conflicts) = problems_with_local_stats(&res.slots, &solved, &roots);
+    // M1 gate: the same walk again, holding each local-only class's owner
+    // set (cheap — one extra pass over the slot list).
+    let local_only_classes = local_only_owner_map(&res.slots, &solved, &roots);
 
     let (undetermined_items, undet_needs_jsdoc) = undetermined_section(&res, &solved, &roots, &st);
     // Diagnostics: largest equivalence classes. A class spanning many
@@ -176,7 +292,6 @@ pub(crate) fn run_stage_b(
     }
     let largest = largest_classes(&res, &solved, &class_members);
     let dist = type_distribution(&solved);
-    let by_kind = problems_by_kind(&problems);
 
     // Per-function signature (entries first in the JSON; all fns included).
     // Local variables carry their RHS SOURCE (`await:graphql`, `await:load`,
@@ -239,6 +354,19 @@ pub(crate) fn run_stage_b(
                     .collect()
             })
             .unwrap_or_default();
+        // R42 (Q2 gap 8): the function-level can-throw decision — a fn with a
+        // `throw` site can throw; the per-form census feeds the emitter's
+        // future JsError variant switch (deferred M3, no emission change now).
+        let (can_throw, throw_census) = match res.fn_throws.get(owner.as_str()) {
+            None => (false, serde_json::Value::Null),
+            Some(forms) => {
+                let mut census: BTreeMap<&str, usize> = BTreeMap::new();
+                for f in forms {
+                    *census.entry(f.as_str()).or_insert(0) += 1;
+                }
+                (true, json!(census))
+            }
+        };
         fns_json.push((
             owner.clone(),
             info.is_entry,
@@ -250,6 +378,8 @@ pub(crate) fn run_stage_b(
                 "locals": locals,
                 "fields": fields,
                 "ret": solved[info.ret].to_string(),
+                "can_throw": can_throw,
+                "throw_forms": throw_census,
             }),
         ));
     }
@@ -279,6 +409,7 @@ pub(crate) fn run_stage_b(
                 "kind": format!("{:?}", p.kind),
                 "slot_id": p.slot,
                 "slot": p.label,
+                "name": res.slots[p.slot].name,
                 "detail": p.detail,
             })
         })
@@ -293,6 +424,7 @@ pub(crate) fn run_stage_b(
                     "kind": format!("{:?}", p.kind),
                     "slot_id": p.slot,
                     "slot": p.label,
+                    "name": res.slots[p.slot].name,
                     "detail": p.detail,
                 })
             }),
@@ -342,6 +474,19 @@ pub(crate) fn run_stage_b(
     let declared_unions = ticket.declared_unions;
     let union_legal_n = ticket.union_legal_n;
     let union_illegal_n = ticket.union_illegal_n;
+    let canvas_by_kind = ticket.canvas_by_kind;
+    // R39: the complete category picture merges solve-level kinds with the
+    // canvas counts; it is assembled here so `problems` and `corpus_fixes`
+    // share the exact same source lists.
+    let by_kind = problems_by_kind(&problems, &canvas_by_kind);
+
+    // ---- M1 type gate --------------------------------------------------------
+    // Assembled from the SAME lists the artifacts render (single source):
+    // solve-level problems (conflict / undetermined), the R40 held-back
+    // local-only classes, and the ticket's six canvas categories. Every one
+    // of the nine ProblemKind families is a defect per the corpus policy.
+    // Built BEFORE the json! block moves `corpus_fixes`.
+    let gate_map = assemble_gate_map(&res, &roots, &problems, &local_only_classes, &corpus_fixes);
 
     let out = json!({
         "generated_by": "sv-typing stage B (phase-1 inference, bypass)",
@@ -365,7 +510,7 @@ pub(crate) fn run_stage_b(
             "entries_fully_typed": entry_typed,
         },        "solved_distribution": dist,
         "projection": {
-            "types_rs": types_path.to_string_lossy(),
+            "types_rs": types_path_display,
             "structs": proj.len(),
             "evidence_injected": res.stats.proj_evidence,
         },
@@ -448,7 +593,7 @@ pub(crate) fn run_stage_b(
         },
         "corpus_fixes": corpus_fixes,
         "declared_unions": {
-            "note": "JSDoc-declared unions. R38: only T|null is legal (read as Option<T>); everything else is a JSDoc repair item",
+            "note": "JSDoc-declared unions. R27: only T|null is legal (read as Option<T>); everything else is a JSDoc repair item",
             "total": declared_unions.len(),
             "legal": union_legal_n,
             "illegal": union_illegal_n,
@@ -464,7 +609,7 @@ pub(crate) fn run_stage_b(
             "nullability_applied": nullable_applied,
         },
         "weak_string": {
-            "note": "R41: the only default — a ⊥ slot in a typed position is Option<String> (a parameter reads Option<&str>); entry params are typed by R42 first, so what lands here at an entry is a destructured payload key",
+            "note": "R30: the only default — a ⊥ slot in a typed position is Option<String> (a parameter reads Option<&str>); entry params are typed by R29 first, so what lands here at an entry is a destructured payload key",
             "param": weak.param,
             "field": weak.field,
             "ret": weak.ret,
@@ -472,7 +617,7 @@ pub(crate) fn run_stage_b(
             "global": weak.global,
         },
         "entry_signature": {
-            "note": "R42: the platform signature comes from js2rust.toml ([entry], [[runtime_globals]] kind = param, [route_struct]); `code` is Str and the payload object is AnyObj, matching the emitted `code: &str` / `serde_json::Value`",
+            "note": "R29: the platform signature comes from js2rust.toml ([entry], [[runtime_globals]] kind = param, [route_struct]); `code` is Str and the payload object is AnyObj, matching the emitted `code: &str` / `serde_json::Value`",
             "typed": entry_typed_slots.len(),
             "slots": entry_typed_slots
                 .iter()
@@ -483,8 +628,51 @@ pub(crate) fn run_stage_b(
             "total": bounds.fns.len(),
             "reasons": bounds.reasons,
         },
+        // P3-1b: per-site transport-boundary evidence — the argument of
+        // every call site into a LIB function (`js_*` owner), solved at the
+        // call site. Two recorders, one section: the generic `call_ty` arm
+        // records into `param_args` (never rendered per-item until now),
+        // and the D7 arm returns before the argument loop, so its sites are
+        // recorded into `boundary_sites` directly. Rendered together, the
+        // argument candidates stay directional (nothing unified): a `slot`
+        // arg is the caller's own local (see its solved type in
+        // `functions[].locals`), a `known` arg is the literal expression's
+        // shape, `approx` is a projection approximation. The T-row
+        // signature derivation consumes this together with the census
+        // key-set fingerprints.
+        "boundary_sites": {
+            "total": res.param_args.iter().filter(|(ps, _, _)| res.slots[*ps].owner.starts_with("js_")).count()
+                + res.boundary_sites.len(),
+            "items": res
+                .param_args
+                .iter()
+                .filter(|(ps, _, _)| res.slots[*ps].owner.starts_with("js_"))
+                .map(|(ps, cand, site)| render_boundary_site(&res.slots[*ps].owner, site, *ps, cand, &res, &solved))
+                .chain(
+                    res.boundary_sites
+                        .iter()
+                        .map(|(target, site, ps, cand)| {
+                            render_boundary_site(target, site, *ps, cand, &res, &solved)
+                        }),
+                )
+                .collect::<Vec<_>>(),
+        },
         "largest_classes": largest,
-        "problems": { "by_kind": by_kind, "total": problems.len(), "sample": sample },
+        "problems": { "by_kind": by_kind, "total": problems.len(), "sample": sample, "local_only_conflicts": local_only_conflicts, "note": "by_kind merges the solve-level kinds (conflict, undetermined) with the R39 canvas categories counted from the same lists the ticket renders; a declared class's conflict is attributed to its declaration defect (R41), so conflict and jsdoc_unions can overlap on the same slot" },
+        "type_gate": gate_map
+            .iter()
+            .map(|(uniq, d)| {
+                (
+                    uniq.clone(),
+                    json!({
+                        "kinds": d.kinds,
+                        "total": d.total(),
+                        "first_detail": d.first_detail,
+                        "first_loc": d.first_loc,
+                    }),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>(),
         "functions": fns_json.into_iter().map(|(_, _, v)| v).collect::<Vec<_>>(),
     });
 
@@ -596,7 +784,167 @@ pub(crate) fn run_stage_b(
         println!("align report: {}", path.display());
     }
 
-    Ok(())
+    Ok(gate_map)
+}
+
+/// P3-1b: one `boundary_sites` row — the argument a call site passed into
+/// a lib function, with the solved type at the site. Directional render
+/// only (the candidates were never unified), so the artifact stays an
+/// evidence view, not a constraint.
+fn render_boundary_site(
+    target: &str,
+    site: &str,
+    param_slot: usize,
+    cand: &engine::ArgTy,
+    res: &engine::InferResult,
+    solved: &[typing::Ty],
+) -> serde_json::Value {
+    let (arg_ty, arg_kind, arg_slot) = match cand {
+        engine::ArgTy::Slot(s) => (solved[*s].to_string(), "slot", res.slots[*s].label()),
+        engine::ArgTy::Known(t) => (t.to_string(), "known", String::new()),
+        engine::ArgTy::Approx(t) => (t.to_string(), "approx", String::new()),
+    };
+    json!({
+        "target": target,
+        "site": site,
+        "param": res.slots[param_slot].name,
+        "arg_kind": arg_kind,
+        "arg": arg_ty,
+        "arg_slot": if arg_slot.is_empty() { serde_json::Value::Null } else { json!(arg_slot) },
+    })
+}
+
+/// The per-function defect table the M1 type gate drops on. Keys are
+/// unique fn names (the same namespace as the symbol table's), values the
+/// accumulated `FnDefects`.
+fn assemble_gate_map(
+    res: &engine::InferResult,
+    roots: &[usize],
+    problems: &[typing::Problem],
+    local_only_classes: &std::collections::BTreeMap<String, LocalOnlyClass>,
+    corpus_fixes: &serde_json::Value,
+) -> std::collections::BTreeMap<String, js2rust::type_gate::FnDefects> {
+    use js2rust::type_gate::FnDefects;
+    use std::collections::BTreeMap;
+
+    let mut out: BTreeMap<String, FnDefects> = BTreeMap::new();
+    let mut record = |owner: &str, kind: &str, detail: &str, file: &str, line: u32| {
+        let d = out.entry(owner.to_string()).or_default();
+        d.record(kind, detail, &format!("{file}:{line}"));
+    };
+    let slot_loc = |idx: usize| -> (String, u32) {
+        let s = &res.slots[idx];
+        (s.file.clone(), s.line)
+    };
+
+    // Solve-level problems. A Conflict spans an equivalence class: every
+    // member's owner carries the defect (the same ownership rule the
+    // ticket's value_conflicts use). An Undetermined anchors on its slot.
+    for p in problems {
+        match p.kind {
+            typing::ProblemKind::Conflict => {
+                let members = class_members_of(res, roots, p.slot);
+                let (file, line) = slot_loc(p.slot);
+                for owner in members {
+                    record(&owner, &p.kind.to_string(), &p.detail, &file, line);
+                }
+            }
+            _ => {
+                let (file, line) = slot_loc(p.slot);
+                record(
+                    &res.slots[p.slot].owner,
+                    &p.kind.to_string(),
+                    &p.detail,
+                    &file,
+                    line,
+                );
+            }
+        }
+    }
+
+    // R40 held-back local-only classes: every owner of the class.
+    for class in local_only_classes.values() {
+        let anchor_loc = res
+            .slots
+            .iter()
+            .find(|s| class.owners.contains(&s.owner))
+            .map(|s| (s.file.clone(), s.line))
+            .unwrap_or_default();
+        for owner in &class.owners {
+            record(
+                owner,
+                "local_only_conflict",
+                &class.detail,
+                &anchor_loc.0,
+                anchor_loc.1,
+            );
+        }
+    }
+
+    // Ticket canvas categories — the json the ticket renders IS the source.
+    let owner_of = |v: &serde_json::Value| -> Vec<String> {
+        if let Some(f) = v["fn"].as_str() {
+            return vec![f.to_string()];
+        }
+        if let Some(o) = v["owner"].as_str() {
+            return vec![o.to_string()];
+        }
+        if let Some(t) = v["target"].as_str() {
+            return vec![t.to_string()];
+        }
+        v["owners"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let push_section = |out: &mut BTreeMap<String, FnDefects>, key: &str, kind: &str| {
+        if let Some(list) = corpus_fixes[key].as_array() {
+            for v in list {
+                let owners = owner_of(v);
+                if owners.is_empty() {
+                    continue;
+                }
+                let file = v["file"].as_str().unwrap_or("");
+                let line = v["line"].as_u64().unwrap_or(0) as u32;
+                let detail = v["detail"]
+                    .as_str()
+                    .or_else(|| v["raw"].as_str())
+                    .unwrap_or(kind)
+                    .to_string();
+                for owner in owners {
+                    let d = out.entry(owner).or_default();
+                    d.record(kind, &detail, &format!("{file}:{line}"));
+                }
+            }
+        }
+    };
+    push_section(&mut out, "value_conflicts", "value_conflict");
+    push_section(&mut out, "jsdoc_mismatch", "jsdoc_mismatch");
+    push_section(&mut out, "jsdoc_unions", "jsdoc_unions");
+    push_section(&mut out, "code_sentinels", "code_sentinel");
+    push_section(&mut out, "path_conflicts", "path_conflict");
+    push_section(&mut out, "param_variants", "param_variant");
+
+    out
+}
+
+/// Distinct owners of the equivalence class containing `slot_idx`.
+fn class_members_of(res: &engine::InferResult, roots: &[usize], slot_idx: usize) -> Vec<String> {
+    let target = roots[slot_idx];
+    let mut owners: Vec<String> = res
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| roots[*i] == target)
+        .map(|(_, s)| s.owner.clone())
+        .collect();
+    owners.sort();
+    owners.dedup();
+    owners
 }
 
 /// Phase-1 targets (param / ret / field) that stayed bottom after solving, plus
@@ -713,15 +1061,24 @@ fn type_distribution(solved: &[typing::Ty]) -> BTreeMap<String, usize> {
     dist
 }
 
-/// Problem counts by kind (conflict / undetermined).
-fn problems_by_kind(problems: &[typing::Problem]) -> BTreeMap<String, usize> {
+/// Problem counts by kind. Solve-level kinds (conflict / undetermined) come
+/// from the re-derived problem list; the ticket categories (jsdoc_mismatch,
+/// jsdoc_unions, arg_mismatch, polymorphic_param, code_sentinel,
+/// path_conflict) are merged in from the canvas counts so the artifact
+/// carries the complete R39 taxonomy in one place.
+fn problems_by_kind(
+    problems: &[typing::Problem],
+    canvas: &BTreeMap<String, usize>,
+) -> BTreeMap<String, usize> {
     let mut by_kind: BTreeMap<String, usize> = BTreeMap::new();
     for p in problems {
-        let k = match p.kind {
-            typing::ProblemKind::Conflict => "conflict",
-            typing::ProblemKind::Undetermined => "undetermined",
-        };
-        *by_kind.entry(k.to_string()).or_insert(0) += 1;
+        *by_kind.entry(p.kind.to_string()).or_insert(0) += 1;
+    }
+    for (k, n) in canvas {
+        // Canvas counts are authoritative for their categories (the solve
+        // list never carries them); the merge never overwrites a solve key.
+        by_kind.entry(k.clone()).or_insert(0);
+        *by_kind.get_mut(k).unwrap() += n;
     }
     by_kind
 }
@@ -734,6 +1091,11 @@ struct TicketParts {
     declared_unions: Vec<serde_json::Value>,
     union_legal_n: usize,
     union_illegal_n: usize,
+    /// R39 canvas categories, counted from the SAME lists the ticket renders
+    /// (single source): jsdoc_mismatch / jsdoc_unions / arg_mismatch /
+    /// polymorphic_param / code_sentinel / path_conflict / value_conflicts.
+    /// Merged into problems.by_kind by the caller.
+    canvas_by_kind: BTreeMap<String, usize>,
 }
 
 fn ticket_parts(
@@ -806,8 +1168,12 @@ fn ticket_parts(
                         .iter()
                         .map(|&m| &res.slots[m])
                         .find(|s| !matches!(s.role, typing::SlotRole::Local));
+                    let anchor_owner = anchor.map(|s| s.owner.clone()).unwrap_or_default();
                     code_sentinels.push(json!({
                     "kind": "code_sentinel",
+                    // M1 gate: every ticket item carries its machine-readable
+                    // owner so the type gate aggregates from this same list.
+                    "owner": anchor_owner,
                     "detail": format!(
                         "代码证据产生联合 {{{}}}，疑似 value-or-false 哨兵（D3，需上游确认 Option 语义）",
                         arms.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(" | ")
@@ -843,7 +1209,7 @@ fn ticket_parts(
         {
             continue;
         }
-        // R31: a class that carries a JSDoc declaration is already reported as a
+        // R41: a class that carries a JSDoc declaration is already reported as a
         // jsdoc_mismatch — the claim and the code disagree. Listing the same
         // line again as a value conflict would ask upstream to fix it twice
         // (`getAgeFromIDCard` says `@returns {string}` and returns a number).
@@ -912,7 +1278,7 @@ fn ticket_parts(
         if compatible(decl, sol) {
             continue;
         }
-        // R38: an illegal union declaration (`T|boolean`, `number|string`, …)
+        // R27: an illegal union declaration (`T|boolean`, `number|string`, …)
         // is a JSDoc SHAPE defect. It has its own section — reporting it here
         // as a type mismatch would read as "the code is wrong".
         if let typing::Ty::Union(arms) = decl {
@@ -993,7 +1359,7 @@ fn ticket_parts(
         if !matches!(s.role, typing::SlotRole::Field) {
             continue;
         }
-        // A slot typed only by the R41 weak default (or an iteration pass)
+        // A slot typed only by the R30 weak default (or an iteration pass)
         // carries no evidence at all: its "type" is a guess, not a cross-site
         // fact. The map-valued field `orderData.附件` was exactly this case —
         // the value walking its entries was mistaken for the field's own type.
@@ -1046,7 +1412,13 @@ fn ticket_parts(
                 json!({"ty": t, "fn": owner, "file": file, "line": line, "js_name": js_name})
             })
             .collect();
-        path_conflict_items.push(json!({ "path": s.name, "sites": sites }));
+        // M1 gate: the TARGET function (the one whose param path stayed ⊥)
+        // is the defect owner — the evidence sites merely witness the conflict.
+        path_conflict_items.push(json!({
+            "path": s.name,
+            "target": s.owner,
+            "sites": sites,
+        }));
     }
 
     // `T|boolean`: the text alone cannot say whether the boolean is the
@@ -1057,7 +1429,7 @@ fn ticket_parts(
     // list: the corpus owner may still want to see which declarations became
     // unions, and a union whose arms the code contradicts shows up as a
     // jsdoc_mismatch instead.
-    // R38: a declared union is LEGAL only as `T|null` (read as Option<T>).
+    // R27: a declared union is LEGAL only as `T|null` (read as Option<T>).
     // Everything else is a JSDoc defect to repair upstream, so the ticket has
     // to separate the two cases instead of counting all of them as "supported".
     let decl_of: BTreeMap<(&str, &str), &typing::Ty> = res
@@ -1095,7 +1467,7 @@ fn ticket_parts(
         .filter(|v| v["legal"].as_bool() == Some(true))
         .count();
     let union_illegal_n = declared_unions.len() - union_legal_n;
-    // The repair list for R38: EVERY union-shaped declaration that is not
+    // The repair list for R27: EVERY union-shaped declaration that is not
     // `T|null` — both the generic ones (`number|string`) and the value-or-false
     // spelling (`T|boolean`, previously audited as "supported").
     let jsdoc_unions: Vec<serde_json::Value> = declared_unions
@@ -1104,6 +1476,20 @@ fn ticket_parts(
         .cloned()
         .collect();
 
+    // R39 canvas categories, counted from the rendered lists themselves so
+    // the problems section and the ticket can never disagree. The KEYS come
+    // from the ProblemKind variants (single naming authority); the counts
+    // come from the lists the ticket renders. `jsdoc_unions` counts ILLEGAL
+    // declarations only (the legal `T|null` ones are types, not defects);
+    // value_conflict counts the declared-free classes (a declared class's
+    // conflict is attributed to its declaration defect by R41, so it is NOT
+    // double-counted here). Lengths FIRST: the json! block below moves the
+    // vectors.
+    let jsdoc_mismatch_len = jsdoc_mismatch.len();
+    let code_sentinels_len = code_sentinels.len();
+    let conflict_items_len = conflict_items.len();
+    let path_conflict_len = path_conflict_items.len();
+    let jsdoc_unions_len = jsdoc_unions.len();
     let corpus_fixes = json!({
         "param_variants": prop.items,
         "value_conflicts": conflict_items,
@@ -1113,10 +1499,24 @@ fn ticket_parts(
         "path_conflicts": path_conflict_items,
     });
 
+    let canvas_by_kind: BTreeMap<String, usize> = [
+        (typing::ProblemKind::JsdocMismatch, jsdoc_mismatch_len),
+        (typing::ProblemKind::IllegalUnion, jsdoc_unions_len),
+        (typing::ProblemKind::ArgMismatch, prop.arg_mismatch),
+        (typing::ProblemKind::PolymorphicParam, prop.polymorphic),
+        (typing::ProblemKind::CodeSentinel, code_sentinels_len),
+        (typing::ProblemKind::PathConflict, path_conflict_len),
+        (typing::ProblemKind::ValueConflict, conflict_items_len),
+    ]
+    .into_iter()
+    .map(|(k, n)| (k.to_string(), n))
+    .collect();
+
     TicketParts {
         corpus_fixes,
         declared_unions,
         union_legal_n,
         union_illegal_n,
+        canvas_by_kind,
     }
 }

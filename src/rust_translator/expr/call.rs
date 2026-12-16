@@ -505,6 +505,9 @@ pub(super) fn translate_call_mapping(
     let Some(m) = crate::host_table::call_mapping(name) else {
         return Ok(None);
     };
+    // X11: external contract — the table row (host method or declared
+    // helper) IS the Rust name / asyncness / signature.
+    crate::rule_hits::hit("X11");
     let ret = parse_js_type(&m.ret).ok_or_else(|| {
         TranslateError::unsupported(
             "call_mapping_ret",
@@ -536,6 +539,9 @@ pub(super) fn translate_call_mapping(
             let spec = HostCall {
                 method: f.rust,
                 args: arg_kinds.iter().map(|a| arg_marshal(*a)).collect(),
+                // Sync call-mapping paths carry no sig-derived Option params
+                // (the KB fn has no sig); the awaited path owns that plumbing.
+                param_opt: Vec::new(),
                 ret: ret.clone(),
                 from: f.src,
             };
@@ -583,6 +589,7 @@ pub(super) fn translate_call_mapping(
                         .map(|a| arg_marshal(crate::host_table::parse_arg(a)))
                         .collect()
                 },
+                param_opt: Vec::new(),
                 ret: ret.clone(),
                 from: f.src,
             };
@@ -600,6 +607,13 @@ pub(super) fn translate_call_mapping(
             // B7: the final prefix (`js::<mod>::` vs `fallback::`) is fixed
             // up at write time by `switch_lib_emit` — emit the neutral
             // `lib_emit::` marker here.
+            // P0-4a: the target's sig param Option-ness comes from the
+            // installed host table — an `Option<&serde_json::Value>` lib
+            // param (filterParams `obj`) marshals its `&Value` reference
+            // inside `Some(..)` (see marshal_host_args' wrap).
+            let param_opt = crate::host_table::host_fn(&m.target)
+                .map(|f| f.param_opt.to_vec())
+                .unwrap_or_default();
             let spec = HostCall {
                 method: m.target.as_str(),
                 args: m
@@ -607,6 +621,7 @@ pub(super) fn translate_call_mapping(
                     .iter()
                     .map(|a| arg_marshal(crate::host_table::parse_arg(a)))
                     .collect(),
+                param_opt,
                 ret: ret.clone(),
                 from: "corpus_lib",
             };
@@ -937,37 +952,69 @@ pub(super) fn emit_host_cb_ref(
         fallible_call(
             ctx,
             format!("host.{}(\"{}\", vec![{}])", f.rust, cb, arg_dyn.join(", ")),
-            true,
+            CalleeErr::PlatformJson,
         ),
         ret,
     ))
 }
 
-/// Emit a fallible async host/helper call whose error is a `String`.
+/// Which error channel the CALLEE answers on. The caller's channel (the
+/// enclosing fn) is `ctx.js_error_channel`; a mismatch needs a conversion at
+/// the call site — `From<String>` / `From<JsError>` both exist in the bridge.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum CalleeErr {
+    /// Host / layer call: `Result<_, String>`, and the raw error is a
+    /// business string that the JS catch must see as a `{"message": ...}`
+    /// JSON object (a `typeof e === "string"` guard upstream).
+    PlatformJson,
+    /// P5a helper / hoisted nested fn: the callee rides the SAME channel as
+    /// the caller (both keyed off the emission switch), raw error passes.
+    CallerChannel,
+    /// A String-channel callee reached from anywhere (the by-name
+    /// `run_fn_dyn` dispatcher): raw business string, converted into the
+    /// caller's channel when they differ.
+    RawString,
+}
+
+/// Emit a fallible async host/helper call.
 ///
-/// Outside any try block this is the plain `{call}.await?`. Inside a try
-/// block, `?` would return from the whole fn — but JS semantics require
-/// the enclosing catch to intercept, so the Result is matched and the
+/// Outside any try block this is the plain `{call}.await?` (a channel
+/// conversion is appended first when the callee answers on another channel).
+/// Inside a try block, `?` would return from the whole fn — but JS semantics
+/// require the enclosing catch to intercept, so the Result is matched and the
 /// error breaks to the try label instead (see `stmt::translate_try`).
-///
-/// `platform_err`: host-call errors are wrapped as `{"message": ...}` JSON
-/// text (models a JS Error object — a `typeof e === "string"` guard in the
-/// catch sees an object, matching JS). Helper-call errors pass through raw:
-/// helpers rethrow business strings, which the catch binds as
-/// `Value::String`.
-pub(crate) fn fallible_call(ctx: &RouteCtx, call: String, platform_err: bool) -> String {
+pub(crate) fn fallible_call(ctx: &RouteCtx, call: String, callee: CalleeErr) -> String {
     // N12: FUTURE position (`X.push(subMain(..))` feeding `Promise.all`) —
     // the call emits the bare FUTURE; the Result surfaces at the join.
     if ctx.future_position.get() {
         return call;
     }
+    // M3: a String-channel callee inside a JsError-channel fn — the plain
+    // `?` converts on its own; only the try arm needs an explicit `into`
+    // (there the value lands in the shell's Err slot by hand).
+    let convert = callee == CalleeErr::RawString && ctx.js_error_channel.get();
     match ctx.try_labels.borrow().last().cloned() {
         None => format!("{}.await?", call),
         Some(label) => {
-            let err_val = if platform_err {
-                "Err(o([(\"message\", __e.into())]).to_string())".to_string()
-            } else {
-                "Err(__e)".to_string()
+            let err_val = match callee {
+                CalleeErr::PlatformJson => {
+                    let payload = "o([(\"message\", __e.into())]).to_string()";
+                    // On the JsError channel the try shell carries JsError,
+                    // so the platform-error JSON text wraps into `Message`.
+                    if ctx.js_error_channel.get() {
+                        format!("Err(js2rust_bridge::JsError::from({payload}))")
+                    } else {
+                        format!("Err({payload})")
+                    }
+                }
+                CalleeErr::CallerChannel => "Err(__e)".to_string(),
+                CalleeErr::RawString => {
+                    if convert {
+                        "Err(js2rust_bridge::JsError::from(__e))".to_string()
+                    } else {
+                        "Err(__e)".to_string()
+                    }
+                }
             };
             format!(
                 "match {}.await {{ Ok(__v) => __v, Err(__e) => break '{} {} }}",
@@ -1074,6 +1121,8 @@ fn mc_member_call(
     // (which is not in scope and would error).
     if let Expression::Identifier(obj_id) = &m.object {
         if obj_id.name.as_str() == "Math" {
+            // X12: ES Math methods (the built-in semantics table).
+            crate::rule_hits::hit("X12");
             return translate_math_call(&method, call, ctx, scope);
         }
     }
@@ -1084,6 +1133,7 @@ fn mc_member_call(
     // bare identifier and rejects it.
     if let Expression::Identifier(obj_id) = &m.object {
         if obj_id.name.as_str() == "Number" {
+            crate::rule_hits::hit("X12");
             return translate_number_static(&method, call, ctx, scope);
         }
     }
@@ -1094,6 +1144,7 @@ fn mc_member_call(
     // `Date` never reaches this arm (scope lookup wins earlier).
     if let Expression::Identifier(obj_id) = &m.object {
         if obj_id.name.as_str() == "Date" {
+            crate::rule_hits::hit("X12");
             if method == "now" && call.arguments.is_empty() {
                 return Ok(JsValue::new("host.now_ms()", JsType::Num));
             }
@@ -1108,6 +1159,8 @@ fn mc_member_call(
     // the `JSON` identifier (which is not in scope and would error).
     if let Expression::Identifier(obj_id) = &m.object {
         if obj_id.name.as_str() == "JSON" {
+            // X12: ES JSON namespace (parse/stringify).
+            crate::rule_hits::hit("X12");
             let arg = expect_one_arg(call, ctx, scope)?;
             match method.as_str() {
                 "stringify" => {
@@ -1128,6 +1181,38 @@ fn mc_member_call(
                             .unwrap_or_else(|| truthy_expr.clone());
                         return Ok(JsValue::new(
                             format!("serde_json::to_string(&{}).unwrap_or_default()", keep),
+                            JsType::Str,
+                        ));
+                    }
+                    // P3-3c: a generic transport payload — serialize the
+                    // parameter reference directly (P: Serialize), never a
+                    // Value-domain round-trip. `arg.code` is the borrowed
+                    // `&P` binding, which to_string takes as-is.
+                    if arg.ty == JsType::GenSer {
+                        return Ok(JsValue::new(
+                            format!("serde_json::to_string({}).unwrap_or_default()", arg.code),
+                            JsType::Str,
+                        ));
+                    }
+                    // P3-3c-2 (W2): a boundary/transport-typed local
+                    // (`Option<S_..>` — Option<R> from a transport site, or
+                    // an S-row await result) serializes through serde
+                    // directly: `Option<S>` renders as null-or-object, the
+                    // same wire shape JS JSON.stringify sees. This is the
+                    // debug-log consumption arm; field reads walk the
+                    // BoundaryStruct chain machinery instead.
+                    if arg.ty == JsType::OptStruct {
+                        return Ok(JsValue::new(
+                            format!("serde_json::to_string(&({})).unwrap_or_default()", arg.code),
+                            JsType::Str,
+                        ));
+                    }
+                    // P3-3c-2 (ident payloads): a payload-struct local (the
+                    // whole-literal claim's struct value) serializes the
+                    // same way — serde direct, never a Value round-trip.
+                    if arg.ty == JsType::Struct {
+                        return Ok(JsValue::new(
+                            format!("serde_json::to_string(&({})).unwrap_or_default()", arg.code),
                             JsType::Str,
                         ));
                     }
@@ -1204,12 +1289,23 @@ fn mc_member_call(
                     // form stays (no catch to intercept; the JS-undefined
                     // approximation holds).
                     return Ok(match ctx.try_labels.borrow().last().cloned() {
-                        Some(label) => JsValue::new(
-                            format!(
-                                "match serde_json::from_str::<serde_json::Value>({s}) {{ Ok(__v) => __v, Err(__e) => break '{label} Err(o([(\"message\", __e.to_string().into())]).to_string()) }}"
-                            ),
-                            JsType::Json,
-                        ),
+                        Some(label) => {
+                            // M3: the message-JSON payload rides the shell's
+                            // channel (JsError wraps into `Message`).
+                            let payload = "o([(\"message\", __e.to_string().into())]).to_string()"
+                                .to_string();
+                            let payload = if ctx.js_error_channel.get() {
+                                format!("js2rust_bridge::JsError::from({payload})")
+                            } else {
+                                payload
+                            };
+                            JsValue::new(
+                                format!(
+                                    "match serde_json::from_str::<serde_json::Value>({s}) {{ Ok(__v) => __v, Err(__e) => break '{label} Err({payload}) }}"
+                                ),
+                                JsType::Json,
+                            )
+                        }
                         None => JsValue::new(
                             format!("serde_json::from_str({s}).unwrap_or(serde_json::Value::Null)"),
                             JsType::Json,
@@ -1880,7 +1976,14 @@ fn mc_identifier_call(
         }
     }
 
-    // Host calls.
+    // Host calls. X12 guards the global built-in namespace (parse /
+    // URI-encode): one shared counter, the arms below stay as they were.
+    match name {
+        "parseInt" | "parseFloat" | "decodeURIComponent" | "encodeURIComponent" => {
+            crate::rule_hits::hit("X12");
+        }
+        _ => {}
+    }
     match name {
         "parseInt" => {
             // JS parseInt(s[, radix]) -> parse leading integer from
@@ -2058,7 +2161,7 @@ fn mc_identifier_call(
     // Hoisted nested fn declared inside the current fn.
     if let Some(binding) = ctx.lookup_nested(name) {
         let emitted = emit_nested_call(call, &binding, ctx, scope, full_expr)?;
-        let fall = fallible_call(ctx, emitted, false);
+        let fall = fallible_call(ctx, emitted, CalleeErr::CallerChannel);
         // Batch3 write-through: the hoisted fn's returns carry its mutated
         // Json params — unwrap and assign them back.
         // N48-2c: mutated CAPTURES ride the same returns, one slot each

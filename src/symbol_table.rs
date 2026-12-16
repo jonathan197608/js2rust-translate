@@ -1088,18 +1088,37 @@ fn obj_json_code(obj: &ObjectExpression<'_>) -> Option<String> {
 /// All-string array → typed `Vec<String>` (str_arr); any other pure-literal
 /// array → `json!` Value code. Spreads/holes in the non-string path: holes
 /// serialize as null, spreads bail (None).
+///
+/// An all-REGEX array (`const PATTERNS = [/^x/, /^y/]`, control_repeat_ydsource
+/// task-164) also lowers to str_arr: the Rust carrying convention for a
+/// RegExp is its pattern-source String (the same convention as
+/// `let re = /x/` locals — see `rust_translator::expr::regex::pattern_arg`),
+/// so `.some(re => re.test(s))` iterates `&String` and `regex::test`
+/// compiles. A regex WITH flags (i/m/s/u/y…) cannot lower to a bare
+/// pattern String without losing flag semantics — those mixed/flagged
+/// shapes stay non-literal (fail-closed downstream).
 fn extract_arr_literal(arr: &ArrayExpression<'_>) -> Option<ConstLiteral> {
+    use oxc::ast::ast::RegExpFlags;
     let mut all_str = true;
+    let mut all_regex = true;
     let mut strs: Vec<String> = Vec::new();
     for el in &arr.elements {
         match el {
             ArrayExpressionElement::StringLiteral(s) => {
+                all_regex = false;
                 strs.push(rust_string_lit_simple(s.value.as_str()));
             }
-            _ => all_str = false,
+            ArrayExpressionElement::RegExpLiteral(l) if l.regex.flags == RegExpFlags::empty() => {
+                all_str = false;
+                strs.push(rust_string_lit_simple(l.regex.pattern.text.as_str()));
+            }
+            _ => {
+                all_str = false;
+                all_regex = false;
+            }
         }
     }
-    if all_str {
+    if all_str || (all_regex && !strs.is_empty()) {
         // An EMPTY array is vacuously all-string but carries no element type
         // — `vec![]` alone cannot infer `String` at the use site (it lands in
         // `.iter().any(|s| ..)` where `s` stays ambiguous, E0282). Emit the

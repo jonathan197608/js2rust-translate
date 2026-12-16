@@ -25,8 +25,10 @@ pub struct LibModule {
 pub fn translate_lib_layer(
     cfg: &crate::config::TranslateConfig,
     data_dir: &Path,
+    config_dir: &Path,
     schema: &Schema,
     symtab: &crate::symbol_table::SymbolTable,
+    gate: &crate::type_gate::TypeGate,
 ) -> Vec<LibModule> {
     use oxc::allocator::Allocator;
     use oxc::ast::ast::{Declaration, Statement};
@@ -37,6 +39,11 @@ pub fn translate_lib_layer(
     // B7: every fn that translated this run enters the registry (rust_name
     // -> js module) that drives the call-site prefix fixup.
     let mut translated_entries: Vec<(String, String)> = Vec::new();
+    // P3-3a: the boundary struct env, built lazily ONCE from the typing
+    // artifact (the build.rs stage order guarantees infer ran first; a
+    // missing/unparsable artifact keeps rows on their spelled Value ret —
+    // the field table is an opportunity attached only when derivable).
+    let mut struct_env_cache: Option<Option<crate::boundary_sig::StructEnv>> = None;
     for rel_path in &cfg.corpus.lib_files {
         let full = data_dir.join(rel_path);
         let Ok(source) = fs::read_to_string(&full) else {
@@ -87,8 +94,34 @@ pub fn translate_lib_layer(
                 names.push(id.name.to_string());
             }
         }
+        // M1 type gate: unique_name lookup for this file's fns. lib fns are
+        // ordinary symbol-table entries — the same namespace the inference
+        // slots carry (slot.owner).
+        let names_index: std::collections::HashMap<&str, String> = symtab
+            .file(rel_path)
+            .map(|fe| {
+                fe.fn_indices
+                    .iter()
+                    .map(|&i| {
+                        (
+                            symtab.fns[i].js_name.as_str(),
+                            symtab.fns[i].unique_name.clone(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         for js_name in &names {
+            // M1 type gate: a lib fn carrying inference defects is dropped
+            // the same way a helper is — it enters `failures`, which the N16
+            // cascade then propagates to every sibling/caller that needs it.
+            if let Some(unique) = names_index.get(js_name.as_str()) {
+                if let Some(reason) = gate.reason_for(unique) {
+                    translated.failures.push((js_name.clone(), reason));
+                    continue;
+                }
+            }
             // The row carries both the emitted Rust name and the signature
             // contract (`sig`). A row without `sig` means "this fn is not in
             // the lib layer's scope yet" — a clean skip, not a failure.
@@ -110,6 +143,57 @@ pub fn translate_lib_layer(
             let sig = match crate::rust_translator::lib_fn::parse_sig(&row.rust_name, sig_text) {
                 Ok(mut s) => {
                     s.is_async = row.r#async;
+                    // P3-3a: attach the boundary struct's field table so the
+                    // body translation can emit the struct-literal return.
+                    if let crate::rust_translator::env::LibRetKind::Struct { name } = &s.ret_kind {
+                        if struct_env_cache.is_none() {
+                            // The typing artifact lives beside the CONFIG
+                            // (the infer CLI resolves `.temp/sv_typing.json`
+                            // against the config's directory — the corpus
+                            // data dir is NOT it in this repo's layout).
+                            let artifact = config_dir.join(".temp").join("sv_typing.json");
+                            let env = Some(artifact).and_then(|p| {
+                                std::fs::read(&p).ok().and_then(|raw| {
+                                    serde_json::from_slice::<serde_json::Value>(&raw)
+                                        .ok()
+                                        .map(|v| crate::boundary_sig::StructEnv::from_json(&v))
+                                })
+                            });
+                            struct_env_cache = Some(env);
+                        }
+                        let fields = struct_env_cache
+                            .as_ref()
+                            .and_then(|e| e.as_ref())
+                            .and_then(|e| e.resolve(name).ok().cloned());
+                        match fields {
+                            Some(f) => s.ret_struct_fields = Some(f),
+                            // S2B: carry the WHY — the incomplete-field
+                            // evidence the StructEnv kept, so the log names
+                            // the actual blockers instead of guessing.
+                            None => {
+                                let why = struct_env_cache
+                                    .as_ref()
+                                    .and_then(|e| e.as_ref())
+                                    .and_then(|e| e.resolve(name).err())
+                                    .map(|bad| {
+                                        bad.iter()
+                                            .map(|(f, r)| format!("{f}: {r}"))
+                                            .collect::<Vec<_>>()
+                                            .join("; ")
+                                    })
+                                    .unwrap_or_else(|| "struct unknown to the artifact".into());
+                                translated.failures.push((
+                                    js_name.clone(),
+                                    format!(
+                                        "boundary struct `{name}` incomplete in the typing \
+                                         artifact — {why} — keep a Value ret or fix the \
+                                         inference side"
+                                    ),
+                                ));
+                                continue;
+                            }
+                        }
+                    }
                     s
                 }
                 Err(e) => {
@@ -248,6 +332,7 @@ pub(in crate::pipeline) fn write_lib_modules(
     output_dir: &str,
     handlers_defs: &std::collections::BTreeSet<String>,
     gen_items: &std::collections::BTreeSet<String>,
+    boundary_structs: &[String],
     route_struct_name: &str,
 ) -> usize {
     let module_dir = format!("{}/js", output_dir);
@@ -280,8 +365,14 @@ pub(in crate::pipeline) fn write_lib_modules(
         emitted.insert(format!("{}.rs", m.module));
 
         let body = crate::host_table::switch_lib_emit_ctx(&m.items.join("\n"), Some(&m.module));
-        let imports =
-            explicit_handler_imports(&body, handlers_defs, gen_items, false, route_struct_name);
+        let imports = explicit_handler_imports(
+            &body,
+            handlers_defs,
+            gen_items,
+            boundary_structs,
+            false,
+            route_struct_name,
+        );
         let file_body = format!(
             "// source: {}\n// AUTO-GENERATED from the JS source above — DO NOT EDIT.\n{}\n{}",
             m.rel_path, imports, body

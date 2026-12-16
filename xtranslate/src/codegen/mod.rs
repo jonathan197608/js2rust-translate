@@ -37,10 +37,47 @@ fn process(config: &std::path::Path) {
         .parent()
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
-    let report = js2rust::translate_all_with_base(&cfg, &base_dir).unwrap_or_else(|e| {
-        eprintln!("translate_all error: {e}");
+    // Stage 0: projection layer — an input to inference, derived from the JS
+    // query selections + schema only.
+    if let Err(e) = js2rust::write_projection_types(&cfg, &base_dir) {
+        eprintln!("projection layer error: {e}");
         std::process::exit(1);
-    });
+    }
+    // Stage 1: inference artifacts, then the gate read back from them; the
+    // only medium between stages is the artifact file, so the CLI and
+    // build-time pipelines are one implementation.
+    let infer_cli = crate::infer::Cli::for_config_path(config);
+    if let Err(e) = crate::infer::run(&infer_cli) {
+        eprintln!("infer error: {e}");
+        std::process::exit(1);
+    }
+    let gate = match js2rust::type_gate::TypeGate::from_typing_json(&infer_cli.typing_out) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("type gate error: {e}");
+            std::process::exit(1);
+        }
+    };
+    // Strict-mode environment with any defect refuses here, before touching
+    // any translated output.
+    if gate.mode.is_strict() && !gate.defects.is_empty() {
+        eprintln!("{}", gate.strict_refusal());
+        std::process::exit(1);
+    }
+    if !gate.defects.is_empty() {
+        println!(
+            "type gate ({}): {} defective function(s) dropped (loose mode)",
+            gate.mode_label(),
+            gate.defects.len()
+        );
+    } else {
+        println!("type gate ({}): no type defects", gate.mode_label());
+    }
+    let report =
+        js2rust::translate_all_with_infer_type(&cfg, &base_dir, &gate).unwrap_or_else(|e| {
+            eprintln!("translate_all error: {e}");
+            std::process::exit(1);
+        });
     // A manual codegen is the ACCEPTANCE signal for the translator drift
     // guard in `build_support` (and refreshes the corpus fingerprint too, so
     // the next build stays a no-op instead of regenerating again).

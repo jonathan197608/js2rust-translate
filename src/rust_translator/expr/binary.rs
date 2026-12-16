@@ -97,6 +97,7 @@ pub(super) fn translate_binary(
         // serde_json::Value, so the check is a tag comparison. Anything
         // else on the right side keeps the pre-existing failure.
         Instanceof => {
+            crate::rule_hits::hit("C2");
             let lhs = translate_expr(&bin.left, ctx, scope)?;
             let Expression::Identifier(cls) = &bin.right else {
                 return Err(TranslateError::unsupported(
@@ -119,6 +120,7 @@ pub(super) fn translate_binary(
             ))
         }
         StrictEquality | StrictInequality => {
+            crate::rule_hits::hit("X6");
             if let Some(code) = lib_absent_sentinel_test(bin, ctx) {
                 return Ok(JsValue::new(code, JsType::Bool));
             }
@@ -155,6 +157,7 @@ pub(super) fn translate_binary(
             }
         }
         Equality | Inequality => {
+            crate::rule_hits::hit("X6");
             // Loose equality: M1 supports it only for same-type str/num/bool
             if let Some(code) = lib_absent_sentinel_test(bin, ctx) {
                 return Ok(JsValue::new(code, JsType::Bool));
@@ -186,6 +189,7 @@ pub(super) fn translate_binary(
             }
         }
         GreaterThan | LessThan | GreaterEqualThan | LessEqualThan => {
+            crate::rule_hits::hit("X5");
             bin_comparison(bin, ctx, scope)
         }
         // N23b — bitwise AND/OR/XOR. JS ToInt32s both operands and produces
@@ -196,6 +200,7 @@ pub(super) fn translate_binary(
         // for the corpus's non-negative magnitudes); anything else is
         // rejected rather than guessed.
         BitwiseAnd | BitwiseOR | BitwiseXOR => {
+            crate::rule_hits::hit("X9");
             let lhs = translate_expr(&bin.left, ctx, scope)?;
             let rhs = translate_expr(&bin.right, ctx, scope)?;
             let op = match bin.operator {
@@ -234,16 +239,22 @@ pub(super) fn translate_binary(
             ))
         }
         Addition | Subtraction | Multiplication | Division | Remainder => {
+            crate::rule_hits::hit("X4");
             bin_arithmetic(bin, ctx, scope)
         }
-        _ => Err(TranslateError::unsupported(
-            format!("binary_op_{:?}", bin.operator),
-            format!(
-                "L{}: {}",
-                line_of(ctx.source, bin.span.start),
-                bin.span.source_text(ctx.source)
-            ),
-        )),
+        // P10 (uncovered): every operator a rule above does not name fails
+        // the translation — no approximate emission, no fallback match here.
+        _ => {
+            crate::rule_hits::hit("P10");
+            Err(TranslateError::unsupported(
+                format!("binary_op_{:?}", bin.operator),
+                format!(
+                    "L{}: {}",
+                    line_of(ctx.source, bin.span.start),
+                    bin.span.source_text(ctx.source)
+                ),
+            ))
+        }
     }
 }
 
@@ -345,12 +356,17 @@ fn bin_comparison(
         // `undefined < "0"` is false, not an ordering). isIDCard's
         // `cs[i] < "0"` (an in-bounds split element) is the corpus
         // form.
+        // task101 (create_workbench531): the plain-string side may be an
+        // OWNED String local (`currentDate` = date::format(..).to_string()).
+        // `str_ref_arg` passes every already-&str-shaped fragment through
+        // byte-identically and only borrows the owned shapes — `a > current_date`
+        // becomes `a > &current_date` (str: PartialOrd<String>).
         (JsType::OptStr, JsType::Str) => Ok(JsValue::new(
             format!(
                 "({}.is_some_and(|a| a {} {}))",
                 lhs.opt_str_ref(),
                 op,
-                rhs.code
+                rhs.str_ref_arg()
             ),
             JsType::Bool,
         )),
@@ -358,7 +374,7 @@ fn bin_comparison(
             format!(
                 "({}.is_some_and(|b| {} {} b))",
                 rhs.opt_str_ref(),
-                lhs.code,
+                lhs.str_ref_arg(),
                 op
             ),
             JsType::Bool,

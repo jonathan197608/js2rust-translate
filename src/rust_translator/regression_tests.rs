@@ -16,7 +16,7 @@ use crate::rust_translator::TranslateOutcome;
 
 fn translate(rel_path: &str, src: &str) -> String {
     match crate::rust_translator::translate_func_fn(
-        rel_path, src, None, None, "main", None, None, None,
+        rel_path, src, None, None, "main", None, None, None, false,
     ) {
         TranslateOutcome::Translated(code) => code,
         TranslateOutcome::Failed(e) => panic!("translate failed: {e}"),

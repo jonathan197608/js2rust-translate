@@ -208,13 +208,35 @@ impl<'a, 'b> Visit<'b> for Builder<'a> {
 
     /// `${x}` — interpolation stringifies its operand, so the value is
     /// *consumed* (a use, for the ticket's gap diagnosis) without adding any
-    /// type evidence: structural evidence still wins, and R41's weak-string
+    /// type evidence: structural evidence still wins, and R30's weak-string
     /// default covers an otherwise ⊥ slot at the end of the pipeline.
     fn visit_template_literal(&mut self, it: &TemplateLiteral<'b>) {
         for e in &it.expressions {
             self.note_use(e);
         }
         oxc::ast_visit::walk::walk_template_literal(self, it);
+    }
+
+    /// R42 (Q2 gap 8): record every `throw` site per function with its
+    /// syntactic form, mapped to the JsError variant family the emitter will
+    /// switch on (business / business_err / rethrow / host / other). The
+    /// infer side only DECIDES throwability + the site census; it never
+    /// retypes anything — evidence flow is untouched.
+    fn visit_throw_statement(&mut self, it: &ThrowStatement<'b>) {
+        let form = match &it.argument {
+            // `throw "…"` / `throw \`…\`` — the corpus's dominant business
+            // rejection (hand-written prose).
+            Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => "business",
+            // `throw new Error(...)` — still prose, but the Error shape rides.
+            Expression::NewExpression(_) => "business_err",
+            // `throw e` — pass-through of whatever `e` is.
+            Expression::Identifier(_) => "rethrow",
+            // `throw resp.errmsg` — a host-response field blames the host.
+            Expression::StaticMemberExpression(_) => "host",
+            _ => "other",
+        };
+        self.throw_forms.push(form.to_string());
+        oxc::ast_visit::walk::walk_throw_statement(self, it);
     }
 
     // Calls inside expressions are handled by `expr_ty` during constraint

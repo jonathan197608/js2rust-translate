@@ -1,10 +1,10 @@
-//! R42 entry signatures: code is the injected scalar, the payload object is a plain object. Pure move out of `sv_typing.rs` (Q1b-3); behaviour frozen.
+//! R29 entry signatures: code is the injected scalar, the payload object is a plain object. Pure move out of `sv_typing.rs` (Q1b-3); behaviour frozen.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::infer::typing;
 
-/// R42 (2026-12-02): the entry signature is PLATFORM CONTRACT, not a gap.
+/// R29 (2026-12-02): the entry signature is PLATFORM CONTRACT, not a gap.
 ///
 /// The user's statement, verified against the emitted code: every `route` is
 /// called as `(code: &str, payload: &str) -> Route` and every `main` as
@@ -13,10 +13,10 @@ use crate::infer::typing;
 ///
 ///   `code`                      → `let code: &str`       → `Str`
 ///   the payload object          → `serde_json::Value`    → `AnyObj`
-///   a destructured payload key  → `Option<String>`       → R41 weak string
+///   a destructured payload key  → `Option<String>`       → R30 weak string
 ///
 /// Only the first two need a rule here; the third IS the weak default, so a
-/// payload key without a declaration falls through to R41 instead of being
+/// payload key without a declaration falls through to R30 instead of being
 /// reported as a missing declaration.
 ///
 /// The names are NOT hardcoded: `[entry] route_name`/`func_name` decide the

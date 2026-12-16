@@ -21,7 +21,6 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
-use self::cli::Cli;
 use oxc::allocator::Allocator;
 use oxc::ast_visit::Visit;
 use oxc::parser::Parser as OxcParser;
@@ -30,6 +29,7 @@ use serde_json::json;
 
 #[path = "cli.rs"]
 mod cli;
+pub use cli::Cli;
 
 #[path = "align.rs"]
 mod align;
@@ -60,22 +60,32 @@ use self::visitor::*;
 
 mod passes {
     pub(crate) mod call_propagation;
+    pub(crate) mod dyn_key_second;
     pub(crate) mod entry_signature;
     pub(crate) mod host_field;
     pub(crate) mod iter_element;
+    pub(crate) mod jsdoc_ret_fields;
+    pub(crate) mod nullable;
+    pub(crate) mod param_naming;
     pub(crate) mod problems;
     pub(crate) mod req_field;
     pub(crate) mod typedef_match;
     pub(crate) mod weak_string;
+    pub(crate) mod wire_read_propagation;
 
     pub(crate) use call_propagation::*;
+    pub(crate) use dyn_key_second::*;
     pub(crate) use entry_signature::*;
     pub(crate) use host_field::*;
     pub(crate) use iter_element::*;
+    pub(crate) use jsdoc_ret_fields::*;
+    pub(crate) use nullable::*;
+    pub(crate) use param_naming::*;
     pub(crate) use problems::*;
     pub(crate) use req_field::*;
     pub(crate) use typedef_match::*;
     pub(crate) use weak_string::*;
+    pub(crate) use wire_read_propagation::*;
 }
 pub(crate) use passes::*;
 
@@ -96,9 +106,9 @@ pub(crate) use render::ticket::*;
 /// `graphql`/`load`/`golang`/… Their response shape is determined by the
 /// CALLER's query text or `fields` selection — per-callsite, not per-callee —
 /// so the invoking file's projection root is the honest shape for their
-/// results (R43 scoping) and the ticket labels them as platform gateways.
+/// results (R36 scoping) and the ticket labels them as platform gateways.
 /// This is corpus vocabulary (what async.js exports), like `JSON.parse` is
-/// JS vocabulary — NOT a type block read from the config (R23).
+/// JS vocabulary — NOT a type block read from the config (R34).
 pub(crate) const TRANSPORT_FNS: &[&str] = &[
     "graphql",
     "graphqlThrow",
@@ -141,7 +151,7 @@ fn artifact_targets(cli: &Cli) -> Vec<PathBuf> {
     v
 }
 
-pub(crate) fn run(cli: &Cli) -> Result<(), String> {
+pub fn run(cli: &Cli) -> Result<(), String> {
     // --check: remember what each target looks like now; after the run we
     // compare and restore, so a failing check leaves the tree untouched.
     let snapshots: Vec<(PathBuf, Option<Vec<u8>>)> = if cli.check {

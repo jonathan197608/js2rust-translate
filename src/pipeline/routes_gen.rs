@@ -11,6 +11,7 @@ pub(in crate::pipeline) fn generate_route_modules(
     output_dir: &str,
     handlers_defs: &std::collections::BTreeSet<String>,
     gen_items: &std::collections::BTreeSet<String>,
+    boundary_structs: &[String],
     route_struct_name: &str,
 ) -> usize {
     let mut by_subdir: std::collections::BTreeMap<String, Vec<&PassingFile>> =
@@ -87,6 +88,7 @@ pub(in crate::pipeline) fn generate_route_modules(
                 &pub_body,
                 handlers_defs,
                 gen_items,
+                boundary_structs,
                 sub == "routes",
                 route_struct_name,
             );

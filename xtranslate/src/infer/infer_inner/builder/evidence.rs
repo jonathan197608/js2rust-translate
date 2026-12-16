@@ -19,13 +19,13 @@ impl<'a> Builder<'a> {
         if matches!(ty, Ty::Unknown) {
             return;
         }
-        // R39 (2026-12-01): a null/undefined literal says the value CAN be
+        // R28 (2026-12-01): a null/undefined literal says the value CAN be
         // absent — never what it is when present. Joining it as a type made a
         // slot whose only evidence was `x === null` solve to `null` (10 slots:
         // 1 parameter, 2 returns, 7 `Promise<null>`), which no corpus author
         // can write in a JSDoc. Raise the nullability flag instead: a concrete
         // type pairs with it into `Option<T>` in the nullable wrap, and a
-        // null-only slot stays ⊥ so R37's default or the entry contract
+        // null-only slot stays ⊥ so R30's default or the entry contract
         // decides it.
         if matches!(ty, Ty::Null | Ty::Undefined) {
             self.slots[slot].nullable = true;

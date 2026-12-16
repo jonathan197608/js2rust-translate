@@ -1,10 +1,10 @@
-//! R21/N3 host-call reverse inference: a field read off a host result is typed by the scalar use seen at every other site. Pure move out of `sv_typing.rs` (Q1b-3); behaviour frozen.
+//! R32/N3 host-call reverse inference: a field read off a host result is typed by the scalar use seen at every other site. Pure move out of `sv_typing.rs` (Q1b-3); behaviour frozen.
 
 use std::collections::BTreeMap;
 
 use crate::infer::typing;
 
-/// R21 / N3: host-call reverse inference over response FIELDS.
+/// R32 / N3: host-call reverse inference over response FIELDS.
 ///
 /// `const res = await golang(...); res.errmsg` — the field path after the
 /// root, keyed by the CALLEE, is a single response-field with a single type
@@ -66,7 +66,7 @@ pub(crate) fn apply_host_field_backfill(
             continue;
         }
         // The Ty string is the identity key (two spellings of one shape are
-        // one canonical name, R18); the value keeps the Ty itself.
+        // one canonical name, R21); the value keeps the Ty itself.
         evidence
             .entry((*callee, path))
             .or_default()

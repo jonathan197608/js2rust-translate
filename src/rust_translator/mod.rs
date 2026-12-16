@@ -179,6 +179,7 @@ pub fn translate_route_fn(
         None,
         None,
         None,
+        false,
     )
 }
 
@@ -203,7 +204,10 @@ pub fn translate_route_fn_with_entry(
     helper_captures: Option<&std::collections::HashMap<String, Vec<(String, env::FreeKind)>>>,
     helper_writebacks: Option<&std::collections::HashMap<String, Vec<usize>>>,
     typed: Option<&crate::config::TypedEntrySpec>,
+    js_error_channel: bool,
 ) -> TranslateOutcome {
+    // F1: the route entry shape (async fn {module}_{entry}, Route out).
+    crate::rule_hits::hit("F1");
     // N28: namespace-import member calls (`SyncPub.newMsg(..)`) normalize to
     // plain calls before parsing (see normalize_namespace_member_calls).
     let normalized_source;
@@ -251,6 +255,7 @@ pub fn translate_route_fn_with_entry(
         helper_writebacks,
         is_func: false,
         typed_entry: typed,
+        js_error_channel,
     }) {
         Ok(body) => {
             // Entry naming (decision 5): `{module}_{js_entry_fn}` when the
@@ -302,10 +307,16 @@ pub fn translate_route_fn_with_entry(
             } else {
                 "_host"
             };
-            // S2: the typed family carries its error channel as JsError; a
-            // legacy String error converts in through `From<String>` at
-            // every `?`, so the body text is otherwise identical.
-            let err_ty = if typed.is_some() { "JsError" } else { "String" };
+            // S2/M3: the error channel is JsError when EITHER the typed spec
+            // is attached (S2 gray-release, per-entry) or the M3 emission
+            // switch is on (whole-corpus). A legacy String error converts in
+            // through `From<String>` at every `?`, so the body text is
+            // otherwise identical.
+            let err_ty = if typed.is_some() || js_error_channel {
+                "JsError"
+            } else {
+                "String"
+            };
             out.push_str(&format!(
                 "async fn {}({}: &str, _extra: &str, {}: &dyn Host) -> Result<{}, {}> {{\n",
                 fn_name,
@@ -342,6 +353,7 @@ pub fn translate_func_fn(
     rust_helpers: Option<&std::collections::HashMap<String, String>>,
     helper_captures: Option<&std::collections::HashMap<String, Vec<(String, env::FreeKind)>>>,
     helper_writebacks: Option<&std::collections::HashMap<String, Vec<usize>>>,
+    js_error_channel: bool,
 ) -> TranslateOutcome {
     // Concise-body const arrows become block bodies so the nested-fn hoist
     // can lift them (see normalize_concise_arrow_bodies).
@@ -380,6 +392,7 @@ pub fn translate_func_fn(
         helper_writebacks,
         is_func: true,
         typed_entry: None,
+        js_error_channel,
     }) {
         Ok(body) => {
             // Entry naming (decision 5) — same rule as the route branch.
@@ -397,9 +410,16 @@ pub fn translate_func_fn(
             } else {
                 "_host"
             };
+            // M3: same channel rule as the route entry — config switch on
+            // means JsError; legacy String bodies convert in at `?`.
+            let err_ty = if js_error_channel {
+                "JsError"
+            } else {
+                "String"
+            };
             out.push_str(&format!(
-                "async fn {}(req: &str, {}: &dyn Host) -> Result<serde_json::Value, String> {{\n",
-                fn_name, host_param
+                "async fn {}(req: &str, {}: &dyn Host) -> Result<serde_json::Value, {}> {{\n",
+                fn_name, host_param, err_ty
             ));
             out.push_str(&body);
             out.push_str("}\n");
@@ -1342,6 +1362,7 @@ pub fn translate_helper_fn(
     helper_js_name: &str,
     extra_captures: &[(String, env::FreeKind)],
     captures_table: Option<&std::collections::HashMap<String, Vec<(String, env::FreeKind)>>>,
+    js_error_channel: bool,
 ) -> TranslateOutcome {
     use oxc::ast::ast::{Declaration, Function, Statement};
 
@@ -1464,6 +1485,9 @@ pub fn translate_helper_fn(
         ctx = ctx.with_schema(s);
     }
     ctx.in_helper.set(true);
+    // M3: same emission switch — the P5a helper signature and its hoisted
+    // children follow the channel.
+    ctx.js_error_channel.set(js_error_channel);
     stmt::populate_lookups(&mut ctx, rel_path, symbol_table);
     // N38: JS default parameter values of this file's helpers (a call site
     // that omits trailing args passes the default, not JSON null).
@@ -1487,11 +1511,14 @@ pub fn translate_helper_fn(
     // the install (the hoisted frame does not exist yet).
     let nested_plans = nested_fn::plan_nested(fn_decl);
     let nested_wbs = nested_fn::nested_writeback_table(&nested_plans, js_source);
+    // P3-3c-2: the helper's artifact-side owner name (the same unique name
+    // emit_hoisted parents its children under).
     stmt::install_body_hints(
         &ctx,
         Some(&fn_decl.params),
         &fn_body.statements,
         &nested_wbs,
+        &unique_name,
     );
     // P1.8: a helper body may call the module-level `const template = new
     // TemplateFunc()` builder — same program-wide scan as the entry path.
@@ -1871,9 +1898,16 @@ pub fn translate_helper_fn(
     } else {
         format!("{args_kw}args")
     };
+    // M3: the P5a helper's own signature channel (the hoisted children
+    // inside read ctx.js_error_channel directly).
+    let err_ty = if js_error_channel {
+        "JsError"
+    } else {
+        "String"
+    };
     let code = format!(
         "         /// Auto-translated helper (P5a same-tier direct call).\n\
-         pub async fn {rust_fn}({host_param}: &dyn Host, {args_param}: Vec<serde_json::Value>) -> Result<serde_json::Value, String> {{\n\
+         pub async fn {rust_fn}({host_param}: &dyn Host, {args_param}: Vec<serde_json::Value>) -> Result<serde_json::Value, {err_ty}> {{\n\
          {prelude}\
          {hoisted}\
          {body_code}\
@@ -1882,6 +1916,7 @@ pub fn translate_helper_fn(
         rust_fn = rust_fn,
         host_param = host_param,
         args_param = args_param,
+        err_ty = err_ty,
         prelude = prelude,
         hoisted = hoisted,
         body_code = body_code,

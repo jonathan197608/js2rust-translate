@@ -16,10 +16,16 @@ impl<'a> Builder<'a> {
                 } else if let Some(s) = self.get_local(id.name.as_str()) {
                     ExprTy::Slot(s)
                 } else if let Some(t) = self.global_const_ty(id.name.as_str()) {
-                    // R22: an imported/same-file module const is a typed
+                    // R33: an imported/same-file module const is a typed
                     // zero-argument host call (`10 * DAY_MS` is i64).
                     ExprTy::Known(t)
                 } else {
+                    // R33: a free identifier that resolves to nothing (a
+                    // runtime global like `isPreview`) deliberately stays
+                    // bottom — the weak-string default (R30) owns it. The
+                    // old plan's "N3 reverse inference" was measured empty
+                    // on the corpus (top_unknown_fns: 0) and was dropped on
+                    // 2026-12-06 rather than kept as dead machinery.
                     ExprTy::Known(Ty::Unknown)
                 }
             }
@@ -113,7 +119,7 @@ impl<'a> Builder<'a> {
                         // a declared union admits it (D4 revised); an
                         // un-declared one is still reported as a defect.
                         //
-                        // R43: the D3 sentinel (`Bool` beside a payload =
+                        // R19: the D3 sentinel (`Bool` beside a payload =
                         // absence, `Option<payload>`) is deliberately NOT
                         // applied to an expression FOLD. An arm's boolean can
                         // itself escape as a truthy VALUE (`x && y` yields

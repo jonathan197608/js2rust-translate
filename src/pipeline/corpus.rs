@@ -45,7 +45,11 @@ fn combinator_js_names_of(content: &str) -> HashSet<String> {
         .collect()
 }
 
-pub(in crate::pipeline) fn load_corpus_inputs(
+/// pub: integration tests (p33c_transport) rebuild the real (schema,
+/// symbol table, files) triple so a lib-body translation that shadows a
+/// same-file helper (`graphql` in js/async.js) resolves exactly as the
+/// driver resolves it.
+pub fn load_corpus_inputs(
     cfg: &TranslateConfig,
     base_dir: &Path,
     data_dir: &Path,
@@ -209,13 +213,24 @@ pub(in crate::pipeline) fn gate_scan_corpus(
     )
 }
 
-pub(in crate::pipeline) fn install_host_layer(
+/// pub: integration tests (p33a_smoke) reinstall the process-wide host
+/// table before direct `translate_lib_fn` calls — without it every await
+/// of a host fn fails as `await_expression_position`.
+pub fn install_host_layer(
     cfg: &TranslateConfig,
     base_dir: &Path,
 ) -> &'static [crate::host_table::NativeFn] {
     let decl_text = cfg.decl_sources(base_dir).map(|s| s.join("\n")).ok();
     let host_fns =
         install_from_config(&cfg.host, &cfg.route_struct.name, decl_text.as_deref()).fns();
+    // P3-3b: install the boundary field tables process-wide — call-site
+    // consumption (`x?.field` on an `Option<S_..>` local) resolves field
+    // types through them. Loaded from the SAME typing artifact the lib
+    // layer reads (beside the config); a missing artifact installs
+    // nothing and every boundary chain fails closed.
+    if let Some(env) = crate::boundary_sig::load_struct_env(base_dir) {
+        crate::boundary_sig::install_boundary_fields(&env);
+    }
 
     // H7: the host surface is *declared* by the corpus (`js/rust.js`'s
     // `@function` blocks), not inferred from where a name is called. Report
@@ -276,6 +291,7 @@ pub(in crate::pipeline) fn translate_helper_passes(
     schema: &Schema,
     symtab: &crate::symbol_table::SymbolTable,
     all_files: &[PassingFile],
+    gate: &crate::type_gate::TypeGate,
 ) -> (
     HashMap<String, String>,
     HashSet<String>,
@@ -427,6 +443,32 @@ pub(in crate::pipeline) fn translate_helper_passes(
                     inlined_helpers.insert(fsym.unique_name.clone());
                     continue;
                 }
+                // M1 type gate: a helper carrying inference defects never
+                // translates. Its callers then fail the R2 dependency gate
+                // (entry_gate_detail names the missing helper) and are
+                // dropped with it — the existing cascade mechanism, now
+                // fed by the inference verdict as well.
+                if let Some(reason) = gate.reason_for(&fsym.unique_name) {
+                    helper_fail_map.insert(
+                        fsym.unique_name.clone(),
+                        (
+                            "gate".to_string(),
+                            "type_defect".to_string(),
+                            reason.clone(),
+                        ),
+                    );
+                    let cap = std::env::var("JS2RUST_P5A_SAMPLES")
+                        .ok()
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(25);
+                    if cap == 0 || helper_fail_samples.len() < cap {
+                        helper_fail_samples.push(format!(
+                            "  {}::{} — type gate: {}",
+                            rel, fsym.js_name, reason
+                        ));
+                    }
+                    continue;
+                }
                 helper_try += 1;
                 let caps = captures.get(&fsym.unique_name).cloned().unwrap_or_default();
                 match crate::rust_translator::translate_helper_fn(
@@ -437,6 +479,7 @@ pub(in crate::pipeline) fn translate_helper_passes(
                     &fsym.js_name,
                     &caps,
                     Some(&captures),
+                    cfg.emission.js_error_channel,
                 ) {
                     TranslateOutcome::Translated(code) => {
                         let rust_fn =

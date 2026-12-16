@@ -13,26 +13,34 @@
 //!    empty-change `cargo build` stays a no-op for the generated graph).
 //! 3. On drift, run the full [`crate::translate_all_with_base`] pipeline and
 //!    fail the build loudly on any translation error.
-//! 4. Translator drift guard (fail-loud): the vendored translator tree —
-//!    located through the corpus crate's own `js2rust` path dependency in
-//!    `Cargo.toml` — is fingerprinted into
-//!    `.temp/.translator_fingerprint.json`. The corpus fingerprint above
-//!    deliberately does NOT include the translator, so a `git subtree pull`
-//!    that changes it used to leave stale committed products in place with no
-//!    signal at all. The guard closes that hole: a translator content change
-//!    without a codegen run in between FAILS the build with the exact
-//!    `xtranslate codegen` command to run (the driver must not regenerate
-//!    silently here — that would rewrite hundreds of tracked product lines
-//!    nobody reviewed). The manual `xtranslate codegen` and this driver's own
-//!    corpus-drift regeneration both re-arm the guard via
-//!    [`note_codegen_fresh`].
+//! 4. Translator content is part of the SAME fingerprint: the vendored
+//!    translator tree (resolved through the corpus crate's own `js2rust` path
+//!    dependency in `Cargo.toml`) contributes every source file to the hash,
+//!    so a `git subtree pull` that changes the emitter regenerates the
+//!    products instead of leaving them stale. `src/gen/` is no longer tracked
+//!    by git, so regeneration is silent by design; the old fail-loud
+//!    translator-drift guard is retired.
 
+use crate::config::TranslateConfig;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::config::TranslateConfig;
+/// Produce the projection layer (`src/gen/types.rs`) from the JS query
+/// selections + schema.
+///
+/// The stage-B inference seeds its struct registry from this file, so a build
+/// must write it BEFORE running `xtranslate infer`; on a fresh checkout
+/// nothing has produced it yet and inference would solve a degraded graph.
+/// The content depends only on the corpus JS and the schema, so the artifact
+/// is deterministic and safe to rewrite every build.
+pub fn refresh_projection_types(manifest_dir: &Path) -> Result<PathBuf, String> {
+    let config_path = manifest_dir.join("js2rust.toml");
+    let cfg =
+        TranslateConfig::load(&config_path).map_err(|e| format!("js2rust.toml load error: {e}"))?;
+    crate::pipeline::write_projection_types(&cfg, manifest_dir)
+}
 
 /// Run the driver for the crate whose `build.rs` invoked it
 /// (`CARGO_MANIFEST_DIR`). Panics — failing the build — on any error.
@@ -70,45 +78,31 @@ pub fn run_in(manifest_dir: &Path) {
     for f in &corpus_files {
         println!("cargo:rerun-if-changed={}", f.display());
     }
-    let inputs = input_map(manifest_dir, &corpus_files);
+    let mut inputs = input_map(manifest_dir, &corpus_files);
 
-    // ---- Translator drift guard --------------------------------------------
-    // Emit the watches FIRST (a panicking build script must still have told
-    // cargo what to watch, or a later pull of a non-build-dep translator file
-    // would never re-trigger this driver), THEN compare hashes.
-    let translator = translator_root(manifest_dir);
-    let translator_hash = translator.as_ref().map(|troot| {
-        let (dirs, files) = walk_translator(troot);
+    // ---- Translator content joins the fingerprint --------------------------
+    // The vendored emitter is part of the same input set: a translator change
+    // must regenerate the (untracked) products. Watch entries are emitted
+    // first so cargo re-runs this driver even for files outside the corpus
+    // tree.
+    if let Some(troot) = translator_root(manifest_dir) {
+        let (dirs, files) = walk_translator(&troot);
         for p in dirs.iter().chain(files.iter()) {
             println!("cargo:rerun-if-changed={}", p.display());
         }
-        fingerprint(&input_map(troot, &files))
-    });
+        for (k, v) in input_map(&troot, &files) {
+            inputs.insert(format!("__translator__/{k}"), v);
+        }
+    }
 
     // ---- Fingerprint compare ------------------------------------------------
     // Stored in the package's `.temp/` scratch dir (gitignored), not the
     // package root: it is a build cache, not a project file.
     let fp_path = manifest_dir.join(".temp").join(".gen_fingerprint.json");
-    let translator_fp_path = manifest_dir
-        .join(".temp")
-        .join(".translator_fingerprint.json");
     let current = fingerprint(&inputs);
     let corpus_fresh = fs::read_to_string(&fp_path)
         .ok()
         .is_some_and(|prev| prev.trim() == current);
-
-    if let (Some(troot), Some(thash)) = (&translator, &translator_hash) {
-        match fs::read_to_string(&translator_fp_path) {
-            Ok(stored) if stored.trim() == *thash => { /* armed and fresh */ }
-            Ok(_) => panic!("{}", translator_drift_message(troot, manifest_dir)),
-            Err(_) if corpus_fresh => {
-                panic!("{}", translator_baseline_message(troot, manifest_dir))
-            }
-            // No baseline at all (fresh checkout / wiped .temp): the
-            // regeneration below establishes both fingerprints.
-            Err(_) => {}
-        }
-    }
 
     if corpus_fresh {
         // Fresh: leave the generated dir untouched so rustc sees stable
@@ -118,25 +112,43 @@ pub fn run_in(manifest_dir: &Path) {
 
     // ---- Regenerate -----------------------------------------------------------
     eprintln!("build.rs: codegen inputs changed — regenerating ...");
-    let report = crate::translate_all_with_base(&cfg, manifest_dir)
+    // The type gate is the inference artifact's `type_gate` section: build.rs
+    // runs `xtranslate infer` before this driver, so the facts (and the defect
+    // list) are on disk — no cross-crate hook is needed.
+    let typing_path = manifest_dir.join(".temp").join("sv_typing.json");
+    let gate = crate::type_gate::TypeGate::from_typing_json(&typing_path).unwrap_or_else(|e| {
+        panic!(
+            "build.rs: type facts unavailable ({e}) — build.rs must run \
+             `cargo_xtranslate::infer::run(Cli::for_build(..))` before the driver"
+        )
+    });
+    if gate.mode.is_strict() && !gate.defects.is_empty() {
+        panic!("build.rs: {}", gate.strict_refusal());
+    }
+    let report = crate::translate_all_with_infer_type(&cfg, manifest_dir, &gate)
         .unwrap_or_else(|e| panic!("build.rs: codegen FAILED (fix the error and rebuild):\n{e}"));
     eprintln!(
         "build.rs: codegen ok — {} routes, {} funcs, rust {} / dropped {}",
         report.dispatch_routes, report.dispatch_funcs, report.rust_translated, report.untranslated
     );
+    // D-7: loose CI reports the distance to zero defects instead of refusing.
+    if gate.defects.is_empty() {
+        eprintln!("build.rs: type gate ({}) — 0 defects", gate.mode_label());
+    } else {
+        eprintln!(
+            "build.rs: type gate ({}) — {} function(s) / {} defect slot(s), target 0; see docs/CORPUS_REPAIR_TICKET.md",
+            gate.mode_label(),
+            gate.defects.len(),
+            gate.total_defects()
+        );
+    }
 
-    persist_fingerprints(
-        &fp_path,
-        &translator_fp_path,
-        &current,
-        translator_hash.as_deref(),
-    );
+    persist_fingerprints(&fp_path, &current);
 }
 
-/// Persist the post-codegen fingerprints after a successful regeneration:
-/// the corpus input hash AND the translator content hash. Both roads that
-/// count as "accepted codegen" call this — the build.rs auto path above and
-/// the manual `xtranslate codegen` CLI.
+/// Persist the post-codegen fingerprints after a successful regeneration.
+/// Both roads that count as "accepted codegen" call this — the build.rs auto
+/// path above and the manual `xtranslate codegen` CLI.
 ///
 /// Fails (returning the reason) instead of panicking: a caller may be the
 /// CLI, where a fingerprint hiccup after a successful codegen must not
@@ -146,21 +158,15 @@ pub fn note_codegen_fresh(manifest_dir: &Path) -> Result<(), String> {
     let cfg = TranslateConfig::load(&config_path)
         .map_err(|e| format!("load {}: {e}", config_path.display()))?;
     let corpus_files = corpus_input_files(&cfg, manifest_dir);
-    let inputs = input_map(manifest_dir, &corpus_files);
-    let translator_hash = translator_root(manifest_dir).map(|troot| {
+    let mut inputs = input_map(manifest_dir, &corpus_files);
+    if let Some(troot) = translator_root(manifest_dir) {
         let (_dirs, files) = walk_translator(&troot);
-        fingerprint(&input_map(&troot, &files))
-    });
+        for (k, v) in input_map(&troot, &files) {
+            inputs.insert(format!("__translator__/{k}"), v);
+        }
+    }
     let fp_path = manifest_dir.join(".temp").join(".gen_fingerprint.json");
-    let translator_fp_path = manifest_dir
-        .join(".temp")
-        .join(".translator_fingerprint.json");
-    persist_fingerprints_result(
-        &fp_path,
-        &translator_fp_path,
-        &fingerprint(&inputs),
-        translator_hash.as_deref(),
-    )
+    persist_fingerprints_result(&fp_path, &fingerprint(&inputs))
 }
 
 /// The corpus-side codegen inputs (absolute, sorted, deduplicated): every
@@ -280,36 +286,18 @@ fn input_map(base: &Path, files: &[PathBuf]) -> BTreeMap<String, Vec<u8>> {
     map
 }
 
-fn persist_fingerprints(
-    fp_path: &Path,
-    translator_fp_path: &Path,
-    corpus_hash: &str,
-    translator_hash: Option<&str>,
-) {
+fn persist_fingerprints(fp_path: &Path, corpus_hash: &str) {
     if let Some(dir) = fp_path.parent() {
         fs::create_dir_all(dir).expect("create .temp dir");
     }
     fs::write(fp_path, corpus_hash).expect("write .gen_fingerprint.json");
-    if let Some(h) = translator_hash {
-        fs::write(translator_fp_path, h).expect("write .translator_fingerprint.json");
-    }
 }
 
-fn persist_fingerprints_result(
-    fp_path: &Path,
-    translator_fp_path: &Path,
-    corpus_hash: &str,
-    translator_hash: Option<&str>,
-) -> Result<(), String> {
+fn persist_fingerprints_result(fp_path: &Path, corpus_hash: &str) -> Result<(), String> {
     if let Some(dir) = fp_path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
     }
-    fs::write(fp_path, corpus_hash).map_err(|e| format!("write {}: {e}", fp_path.display()))?;
-    if let Some(h) = translator_hash {
-        fs::write(translator_fp_path, h)
-            .map_err(|e| format!("write {}: {e}", translator_fp_path.display()))?;
-    }
-    Ok(())
+    fs::write(fp_path, corpus_hash).map_err(|e| format!("write {}: {e}", fp_path.display()))
 }
 
 /// Recursive file walk (sorted for a stable fingerprint order).
@@ -349,45 +337,6 @@ fn fingerprint(inputs: &BTreeMap<String, Vec<u8>>) -> String {
         mix(content);
     }
     format!("{h:016x}")
-}
-
-fn slash(p: &Path) -> String {
-    p.to_string_lossy().replace('\\', "/")
-}
-
-fn codegen_command(troot: &Path, manifest_dir: &Path) -> String {
-    format!(
-        "cargo run --manifest-path {}/Cargo.toml -q -p cargo-xtranslate -- xtranslate codegen --config {}/js2rust.toml",
-        slash(troot),
-        slash(manifest_dir)
-    )
-}
-
-fn translator_drift_message(troot: &Path, manifest_dir: &Path) -> String {
-    format!(
-        "build.rs: TRANSLATOR DRIFT - the vendored translator sources under \
-{root} differ from the last ACCEPTED codegen (a git subtree pull, \
-typically). This driver refuses to regenerate silently: an unreviewed \
-translator change would rewrite the tracked product files. Run the manual \
-codegen, then build again:
-
-    {cmd}
-
-(The codegen run re-arms the fingerprint; this build then proceeds.)",
-        root = slash(troot),
-        cmd = codegen_command(troot, manifest_dir)
-    )
-}
-
-fn translator_baseline_message(troot: &Path, manifest_dir: &Path) -> String {
-    format!(
-        "build.rs: the corpus products are fresh but this checkout has never \
-established the translator fingerprint (one-time after upgrading to the \
-drift-guard driver). Establish the baseline with one explicit codegen run:
-
-    {cmd}",
-        cmd = codegen_command(troot, manifest_dir)
-    )
 }
 
 #[cfg(test)]

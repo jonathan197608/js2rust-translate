@@ -182,6 +182,27 @@ pub enum VarKind {
     /// never by the schema walk (the struct is an inference shape, not a
     /// GraphQL projection).
     TypedStruct { ident: String },
+    /// P3-3b: an `Option<S_..>` local — the awaited result of a
+    /// boundary-struct lib row (`address_resp = await getAddressByGPS(..)`).
+    /// Member access is a direct typed field read through the boundary
+    /// field tables (typing artifact, installed process-wide); truthiness
+    /// is `is_some()` (JS null/undefined → falsy). Never Value-domain: no
+    /// round-trip through to_value.
+    BoundaryStruct { name: String },
+    /// P3-3c: a generic transport payload parameter (`data: &P` where
+    /// `P: Serialize`). The only supported consumer is `JSON.stringify`
+    /// (serialize the parameter directly); every other sink fails closed.
+    GenericSer,
+    /// P3-3c-2: a transport-row payload local — an object-literal-constructed
+    /// body local whose value passes as a flipped row's `data: &P` argument
+    /// (`const params = {..}; await golang(name, params)`). The literal bound
+    /// the artifact's own struct name (S_.., complete, `literal:object`
+    /// evidence) EXACTLY — whole-literal construction, no completing writes,
+    /// no builder — so the binding is the ownED struct value (not Option):
+    /// the call passes `&x`, `JSON.stringify(x)` serializes through serde.
+    /// Everything else at the row's payload slot fails closed with a
+    /// classified error (subset/builders are the flip's iteration classes).
+    PayloadStruct { name: String },
 }
 
 /// Lookup info for a function callable from the current route.
@@ -381,6 +402,11 @@ pub struct RouteCtx<'src> {
     /// `return x` then wraps `x` as `serde_json::Value` (helper return type)
     /// rather than the entry's `return Ok(Route::...)`.
     pub in_helper: Cell<bool>,
+    /// M3 emission switch: hoisted helper fns carry `Result<.., JsError>`
+    /// when true. The ENTRY signature is decided by the caller (route/func/
+    /// lib wrappers); this flag only feeds the hoisted-fn template inside
+    /// nested_fn.rs.
+    pub js_error_channel: Cell<bool>,
     /// Lib layer (B1): this RouteCtx is translating a top-level fn of a
     /// `[corpus] lib_files` source into `gen/js/<module>.rs`. The Rust
     /// signature is FIXED by the fn's `sig` (the corpus_lib contract), so
@@ -397,8 +423,18 @@ pub struct RouteCtx<'src> {
     pub lib_is_async: Cell<bool>,
     /// Lib layer: the DECLARED return kind. Every JS `return` lowers to
     /// `Ok(<expr converted to this kind>)` — see [`LibRetKind`]. `None`
-    /// everywhere outside a lib fn.
-    pub lib_ret: Cell<Option<LibRetKind>>,
+    /// everywhere outside a lib fn. RefCell (not Cell): the P3-3a
+    /// `Struct { name }` variant carries a String.
+    pub lib_ret: std::cell::RefCell<Option<LibRetKind>>,
+    /// P3-3a: the declared boundary-return struct's FIELD TABLE — key →
+    /// full artifact ty string (e.g. `province` → `Option<String>`). Set
+    /// exactly when [`Self::lib_ret`] is `Struct { .. }`; consulted by the
+    /// object-literal arm so a `return {..}` emits the struct literal
+    /// DIRECTLY (field values typed-extracted per the table) instead of
+    /// building a `Value` and re-parsing it at the boundary (the B-plan:
+    /// construct-once-typed, no Value round-trip).
+    pub lib_ret_struct_fields:
+        std::cell::RefCell<Option<std::collections::BTreeMap<String, String>>>,
     /// Set while translating the `return <expr>` of a lib fn whose declared
     /// kind is [`LibRetKind::Json`]: member chains must keep the leaf as an
     /// owned `serde_json::Value` (`j(..)`, type Json) instead of the default
@@ -584,6 +620,60 @@ pub struct RouteCtx<'src> {
     /// binding them as JsonValue lets `resp.field` walk the JSON instead of
     /// failing as an Option<String> local.
     pub json_var_hints: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// P3-3b: locals whose initializer or later `=` assignment is an
+    /// `await <boundary-struct row call>` (`address_resp = await
+    /// getAddressByGPS(..)`). Maps the JS name to the boundary struct name —
+    /// the binding is `Option<S_..>` (VarKind::BoundaryStruct), not a
+    /// Value slot, so the await result never round-trips through
+    /// to_value. A name hit by two DIFFERENT rows is dropped (the Value
+    /// demotion of json_var_hints stays correct for it).
+    pub boundary_var_hints: std::cell::RefCell<std::collections::HashMap<String, String>>,
+    /// P3-3c-2: the artifact-side owner name of the body being translated
+    /// (`""` when unknown — single-file mode). Set by `install_body_hints`
+    /// from the entry/helper/nested tier's own unique name; the per-site R
+    /// evidence for transport rows (`x = await golang(..)`) keys on it.
+    pub owner_fn: std::cell::RefCell<String>,
+    /// P3-3c-2: `(owner, js var)` -> R struct name — transport-row awaits
+    /// whose `(owner, var)` local has `await:<row js name>` evidence in the
+    /// typing artifact. Precedence at decl time: `boundary_var_hints` (S
+    /// rows, name-keyed) first, then this. A var hit by two different
+    /// transport rows stays out (multi-source — the flip's bridge decides).
+    pub transport_var_hints:
+        std::cell::RefCell<std::collections::HashMap<(String, String), String>>,
+    /// P3-3c-2: `(owner, call span start)` -> JS var name — every
+    /// transport-row await call site that BINDS a var (declarator or
+    /// `=`), so the emitter side resolves the target var by its own span
+    /// once the row flips (the turbofish R consults the artifact through
+    /// it).
+    pub transport_call_sites: std::cell::RefCell<std::collections::HashMap<(String, u32), String>>,
+    /// P3-3c-2: `(owner, call span start)` of statement-position
+    /// transport awaits (`await golang(..);` — value discarded). The
+    /// pre-registered R = {} class (W-discarded): the arm answers the
+    /// shared empty struct, never an evidence lookup.
+    pub transport_discarded: std::cell::RefCell<std::collections::HashSet<(String, u32)>>,
+    /// P3-3c-2 (ident payloads): `(owner, js var)` -> row js name — every
+    /// local that passes as a flipped transport row's payload slot
+    /// (`await golang(name, params)`). A trigger ONLY: the decl path and the
+    /// emitter arm resolve the construction evidence (artifact local +
+    /// complete struct + whole-literal coverage) and fail closed with a
+    /// classified error when the construction is not claimable.
+    pub transport_payload_hints:
+        std::cell::RefCell<std::collections::HashMap<(String, String), String>>,
+    /// P3-3c-2 (multi-literal payloads): per-BINDING view struct name -> the
+    /// merged `(owner, var)` artifact struct it is a view of. Written by the
+    /// decl path when the whole-literal claim fails coverage because the
+    /// artifact struct is the UNION of several block-scoped bindings
+    /// (routes/531: two branches' `params` literals feeding two DIFFERENT
+    /// endpoints); the emitter's ident-payload arm cross-checks the binding
+    /// against the origin through it.
+    pub payload_site_views: std::cell::RefCell<std::collections::HashMap<String, String>>,
+    /// P3-3c-2 (completing writes): `(owner, js var)` -> the static keys
+    /// written onto the payload local after its declaration. The view
+    /// types these fields Option-wrapped (a conditional write may never
+    /// land); the write statements lower into struct field writes.
+    pub payload_completions: std::cell::RefCell<
+        std::collections::HashMap<(String, String), std::collections::BTreeSet<String>>,
+    >,
     /// P1.5: locals that are later indexed with a RUNTIME key
     /// (`file_map[file_name]` — 数据暂存.js). An `extra.a.b` chain
     /// initializer binds plain OptStr (the Extra arm extracts the string
@@ -871,7 +961,7 @@ pub enum AliasKeyKind {
 /// type — it cannot answer `serde_json::Value` the way the P5a helper path
 /// does. Each variant names a Rust type plus the JS→Rust conversion used at
 /// every `return` site.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LibRetKind {
     /// `bool`
     Bool,
@@ -891,11 +981,34 @@ pub enum LibRetKind {
     Map,
     /// `()` — a fire-and-forget lib fn (`saveErrorBill`).
     Unit,
+    /// `Option<Vec<String>>` (P0-4b) — an optional string-list return:
+    /// None for the JS `null`-paths, the typed list for the payload path
+    /// (`sampleAIOfferList` — sampled offer codes or null; `?.length`
+    /// consumers must distinguish "not sampled" from "sampled, empty").
+    OptVecStr,
+    /// `Option<i64>` (S2) — an optional number: the JSDoc `number|null`
+    /// shape (`getAgeFromIDCard` — `return null` on the format guard,
+    /// `return age` otherwise; create_order guards `age == null`).
+    OptNum,
     /// `<route_struct>` — a route decision (`acceptFailHandler` /
     /// `crmRefund`). The Rust type is the project's `[route_struct]` name
     /// (see [`crate::host_table::route_struct_name`]); the constructor calls
     /// a JS body returns pass through untouched.
     Route,
+    /// `Option<S_…>` / `S_…` (P3-3a) — a boundary-struct return. The body
+    /// translates its `return {..}` object literal into a struct literal of
+    /// exactly this type, field values extracted typed (see
+    /// `lib_return_expr`); `return null` / falsy-exit paths lower to `None`
+    /// (opt form). The struct definition comes from the boundary emitter
+    /// (`boundary_emit`) — S rows of BOUNDARY_STATIC_PLAN.
+    Struct { name: String },
+    /// `Option<R>` (P3-3c) — a TRANSPORT return: the body passes a
+    /// polling response value through and the caller-site monomorphization
+    /// supplies `R` (the site's read-set projection struct). The value is
+    /// deserialized at the tail (`serde_json::from_value::<R>`); a null
+    /// pass-through reads `None` (the JS null/undefined exits). `generic`
+    /// is the declared type-parameter name (`R`).
+    Transport { generic: String },
 }
 
 impl LibRetKind {
@@ -911,6 +1024,12 @@ impl LibRetKind {
             LibRetKind::OptStr => "None".to_string(),
             LibRetKind::Json => "serde_json::Value::Null".to_string(),
             LibRetKind::VecStr => "Vec::new()".to_string(),
+            // JS implicit `undefined` in an optional-list slot is
+            // not-sampled — None (NOT an empty list: `?.length` consumers
+            // must distinguish the two, see the OptVecStr variant doc).
+            LibRetKind::OptVecStr => "None".to_string(),
+            // Same for an optional number: implicit undefined is absent.
+            LibRetKind::OptNum => "None".to_string(),
             LibRetKind::Map => "serde_json::Map::new()".to_string(),
             LibRetKind::Unit => "()".to_string(),
             // Undefined as a route decision renders the empty-message ctor —
@@ -919,6 +1038,12 @@ impl LibRetKind {
             LibRetKind::Route => {
                 format!("{}::new_msg(\"\")", crate::host_table::route_struct_name())
             }
+            // JS implicit `undefined` / `return null` in a boundary-struct
+            // slot is absent — None (the opt form's null-branch).
+            LibRetKind::Struct { .. } => "None".to_string(),
+            // A transport pass-through that falls off the end returns
+            // undefined — the opt form's None (JS callers read it falsy).
+            LibRetKind::Transport { .. } => "None".to_string(),
         }
     }
 }
@@ -1115,9 +1240,11 @@ impl<'src> RouteCtx<'src> {
             fn_lookup: HashMap::new(),
             const_lookup: HashMap::new(),
             in_helper: Cell::new(false),
+            js_error_channel: Cell::new(false),
             in_lib: Cell::new(false),
             lib_is_async: Cell::new(true),
-            lib_ret: Cell::new(None),
+            lib_ret: std::cell::RefCell::new(None),
+            lib_ret_struct_fields: std::cell::RefCell::new(None),
             lib_ret_wants_value: Cell::new(false),
             lib_ret_wrapped: Cell::new(true),
             lib_borrowed_json: Default::default(),
@@ -1151,6 +1278,14 @@ impl<'src> RouteCtx<'src> {
             dead_init_decls: std::cell::RefCell::new(std::collections::HashMap::new()),
             fold_init_decls: std::cell::RefCell::new(std::collections::HashMap::new()),
             json_var_hints: std::cell::RefCell::new(std::collections::HashSet::new()),
+            boundary_var_hints: std::cell::RefCell::new(std::collections::HashMap::new()),
+            owner_fn: std::cell::RefCell::new(String::new()),
+            transport_var_hints: std::cell::RefCell::new(std::collections::HashMap::new()),
+            transport_call_sites: std::cell::RefCell::new(std::collections::HashMap::new()),
+            transport_discarded: std::cell::RefCell::new(std::collections::HashSet::new()),
+            transport_payload_hints: std::cell::RefCell::new(std::collections::HashMap::new()),
+            payload_site_views: std::cell::RefCell::new(std::collections::HashMap::new()),
+            payload_completions: std::cell::RefCell::new(std::collections::HashMap::new()),
             json_index_hints: std::cell::RefCell::new(std::collections::HashSet::new()),
             member_write_hints: std::cell::RefCell::new(std::collections::HashSet::new()),
             mut_targets: std::cell::RefCell::new(std::collections::HashSet::new()),
@@ -1251,6 +1386,107 @@ impl<'src> RouteCtx<'src> {
             .rev()
             .find_map(|f| f.get(name).cloned())
     }
+
+    /// P3-3c-2: the transport-row R of `name` in the CURRENT body's owner,
+    /// or `None` (no evidence / not owner-scoped). The decl paths consult
+    /// this after the S-row `boundary_var_hints` lookup misses.
+    pub fn transport_r_of(&self, name: &str) -> Option<String> {
+        let owner = self.owner_fn.borrow().clone();
+        if owner.is_empty() {
+            return None;
+        }
+        self.transport_var_hints
+            .borrow()
+            .get(&(owner, name.to_string()))
+            .cloned()
+    }
+
+    /// P3-3c-2: the JS var bound by the transport-row await call starting at
+    /// `span_start` in the current owner — the emitter-side R resolution at
+    /// the call itself (the turbofish consults the artifact through it).
+    pub fn transport_site_var(&self, span_start: u32) -> Option<String> {
+        let owner = self.owner_fn.borrow().clone();
+        if owner.is_empty() {
+            return None;
+        }
+        self.transport_call_sites
+            .borrow()
+            .get(&(owner, span_start))
+            .cloned()
+    }
+
+    /// P3-3c-2 (ident payloads): the transport row whose payload slot this
+    /// body's local `name` feeds, in the current owner — `None` (not
+    /// owner-scoped / not recorded). Trigger for the payload-struct binding;
+    /// the evidence resolution happens at the claim sites.
+    pub fn transport_payload_row_of(&self, name: &str) -> Option<String> {
+        let owner = self.owner_fn.borrow().clone();
+        if owner.is_empty() {
+            return None;
+        }
+        self.transport_payload_hints
+            .borrow()
+            .get(&(owner, name.to_string()))
+            .cloned()
+    }
+
+    /// P3-3c-2 (multi-literal payloads): record that `site_struct` (a
+    /// per-binding view the decl path synthesized) is a subset view of
+    /// `merged_struct` (the artifact's union struct for the var).
+    /// The emitter's ident-payload arm accepts the binding through this
+    /// association instead of the name equality.
+    pub fn register_payload_site_view(&self, site_struct: String, merged_struct: String) {
+        self.payload_site_views
+            .borrow_mut()
+            .insert(site_struct, merged_struct);
+    }
+
+    /// P3-3c-2 (multi-literal payloads): the merged artifact struct a
+    /// per-binding view struct is a view of, or `None`.
+    pub fn payload_site_view_of(&self, site_struct: &str) -> Option<String> {
+        self.payload_site_views.borrow().get(site_struct).cloned()
+    }
+
+    /// P3-3c-2 (completing writes): the static keys written onto payload
+    /// local `name` in the current owner (empty = none recorded).
+    pub fn payload_completions_of(&self, name: &str) -> std::collections::BTreeSet<String> {
+        let owner = self.owner_fn.borrow().clone();
+        if owner.is_empty() {
+            return Default::default();
+        }
+        self.payload_completions
+            .borrow()
+            .get(&(owner, name.to_string()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// P3-3c-2: the state of the transport-row call site starting at
+    /// `span_start` in the current owner, for the emitter arm:
+    /// `Var` — the site binds this var (R resolves through
+    /// [`TransportSiteState::Var`]'s artifact evidence); `Discarded` — a
+    /// statement-position await (R = the shared empty struct, the
+    /// pre-registered class); `Unknown` — the scan never recorded the site
+    /// (a ternary/closure shape the scan deliberately does not claim).
+    pub fn transport_site_state(&self, span_start: u32) -> TransportSiteState {
+        let owner = self.owner_fn.borrow().clone();
+        let key = (owner, span_start);
+        if let Some(var) = self.transport_call_sites.borrow().get(&key) {
+            return TransportSiteState::Var(var.clone());
+        }
+        if self.transport_discarded.borrow().contains(&key) {
+            return TransportSiteState::Discarded;
+        }
+        TransportSiteState::Unknown
+    }
+}
+
+/// P3-3c-2: how the emitter must resolve a transport call site's R.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransportSiteState {
+    Var(String),
+    Discarded,
+    Unknown,
 }
 
 /// Lexical scope stack: JS has function-level scoping plus block scoping for

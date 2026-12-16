@@ -20,7 +20,7 @@ pub(crate) fn render_jsdoc_suggestions(
     st: &js2rust::symbol_table::SymbolTable,
     baseline: &str,
     typedefs: &BTreeMap<String, BTreeMap<String, crate::infer::typing::Ty>>,
-    // R42: slots the platform signature typed (`code`, the payload object).
+    // R29: slots the platform signature typed (`code`, the payload object).
     // Annotating them would restate a contract the config already owns.
     entry_typed: &BTreeSet<usize>,
 ) -> String {
@@ -99,7 +99,7 @@ pub(crate) fn render_jsdoc_suggestions(
     // in a dozen rows.
     let mut param_types: BTreeMap<String, usize> = BTreeMap::new();
     let mut ret_types: BTreeMap<String, usize> = BTreeMap::new();
-    // R41 (2026-12-02): an undeclared `string` / `string|null` is already the
+    // R30 (2026-12-02): an undeclared `string` / `string|null` is already the
     // default (`Option<&str>` for parameters, `Option<String>` for returns and
     // fields), so drafting it would ask upstream for a line that changes
     // nothing. Only NON-string types need a declaration.
@@ -135,7 +135,7 @@ pub(crate) fn render_jsdoc_suggestions(
             if s.declared_raw.is_some() {
                 continue;
             }
-            // R42: `code` and the payload object are the platform signature —
+            // R29: `code` and the payload object are the platform signature —
             // the config owns them, so a draft would restate nothing.
             if entry_typed.contains(&sidx) {
                 continue;
@@ -214,12 +214,12 @@ pub(crate) fn render_jsdoc_suggestions(
     let mut md = String::new();
     md.push_str("# JSDoc 补注建议（自动草稿）\n\n");
     md.push_str(&format!("> 生成基线：{baseline}\n"));
-    md.push_str("> 口径：R41 下未声明的槽按弱字符串 `Option<String>` 默认（参数读作 `Option<&str>`），入口签名（`code` / 载荷对象）由 `js2rust.toml` 给定、不进草稿（R42），**只列非 string 类型**。\n");
-    md.push_str("> 分两类：**已确定**由直接代码证据定型，写不写不影响译码，只给类型分布；**需确认**只有近似证据（投影猜测，R35），要人拍板，逐条给可粘贴块。\n\n");
+    md.push_str("> 口径：R30 下未声明的槽按弱字符串 `Option<String>` 默认（参数读作 `Option<&str>`），入口签名（`code` / 载荷对象）由 `js2rust.toml` 给定、不进草稿（R29），**只列非 string 类型**。\n");
+    md.push_str("> 分两类：**已确定**由直接代码证据定型，写不写不影响译码，只给类型分布；**需确认**只有近似证据（投影猜测，R22），要人拍板，逐条给可粘贴块。\n\n");
     md.push_str("## 0. 总量\n\n");
     md.push_str("| 类别 | 条数 |\n|---|---|\n");
     md.push_str(&format!(
-        "| 参数 · 已确定（非 string、无声明） | {n_param} |\n| 参数 · 仅近似证据、需确认 | {n_param_weak} |\n| 返回 · 已确定（非 string、无声明） | {n_ret} |\n| 返回 · 仅近似证据、需确认 | {n_ret_weak} |\n| 按 R41 弱字符串默认（`string|null`）已覆盖、不再建议 | {n_defaulted} |\n| 点号式字段（跨函数唯一证据） | {dotted_ok} |\n| 点号式字段（同路径证据歧义，未生成） | {} |\n| 点号式字段（无任何证据，未生成） | {dotted_no_evidence} |\n\n",
+        "| 参数 · 已确定（非 string、无声明） | {n_param} |\n| 参数 · 仅近似证据、需确认 | {n_param_weak} |\n| 返回 · 已确定（非 string、无声明） | {n_ret} |\n| 返回 · 仅近似证据、需确认 | {n_ret_weak} |\n| 按 R30 弱字符串默认（`string|null`）已覆盖、不再建议 | {n_defaulted} |\n| 点号式字段（跨函数唯一证据） | {dotted_ok} |\n| 点号式字段（同路径证据歧义，未生成） | {} |\n| 点号式字段（无任何证据，未生成） | {dotted_no_evidence} |\n\n",
         dotted_ambiguous.len()
     ));
     if !dotted_ambiguous.is_empty() {
@@ -233,7 +233,7 @@ pub(crate) fn render_jsdoc_suggestions(
     // §1 every suggestion whose evidence is an approximation only. These are
     // short and each one is a real question, so they keep the paste block.
     md.push_str(&format!(
-        "## 1. 需确认（{} 条，仅近似证据）\n\n> 这些类型来自 D7 边界之上的投影猜测（R35：近似可填空、不指控）。要写进 JSDoc 就等于把猜测变成契约，请按业务语义确认后再粘贴。\n\n",
+        "## 1. 需确认（{} 条，仅近似证据）\n\n> 这些类型来自 D7 边界之上的投影猜测（R22：近似可填空、不指控）。要写进 JSDoc 就等于把猜测变成契约，请按业务语义确认后再粘贴。\n\n",
         n_param_weak + n_ret_weak
     ));
     if drafts_weak.is_empty() {
@@ -364,13 +364,15 @@ pub(crate) fn render_jsdoc_suggestions(
     }
     matches.sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)));
     md.push_str(&format!(
-        "## 3. typedef 匹配建议（{} 条）\n\n构造型根（`const x = {{}}` 后逐字段填充、仍是 ⊥）的字段集与语料 typedef 高度重合时，补一行 `@type {{Name}}` 即可整根定型（来源：语料自带 typedef 字典）。\n\n",
+        "## 3. typedef 匹配注入审计（R26 已生效 {} 条）\n\n构造型根（`const x = {{}}` 后逐字段填充）的字段集与语料 typedef 高度重合（≥80% 且字典不窄于根）时，R26 已**自动**将字典字段类型注入其 ⊥ 字段槽（近似级、可让位真实证据）——本表是**已生效清单**，不是待办；对应根上的 `@type` 注解（A2 轨 17 处）与注入同源，无需再补。\n\n",
         matches.len()
     ));
     if matches.is_empty() {
         md.push_str("（无匹配）\n\n");
     } else {
-        md.push_str("| # | 位置 | 函数 | 根 | 建议 | 覆盖 |\n|---|---|---|---|---|---|\n");
+        md.push_str(
+            "| # | 位置 | 函数 | 根 | 已注入字典 | 字段命中 |\n|---|---|---|---|---|---|\n",
+        );
         for (i, m) in matches.iter().enumerate() {
             md.push_str(&format!(
                 "| {} | `{}:{}` | `{}` | `{}` | `@type {{{}}}` | {}/{} |\n",
@@ -424,10 +426,12 @@ pub(crate) fn render_jsdoc_suggestions(
         .collect();
     rows.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
     md.push_str(&format!(
-        "### 3.1 候选 `@type` 清单（未匹配构造型根，按字段集聚类 {} 组）\n\n这些根的字段集覆盖不足 80%（无自动注入资格）；列最近的 typedef 供上游确认，确认后补一行 `@type {{Name}}` 即整根定型。聚类同字段集为一行，按根数降序，取前 30 组。\n\n",
+        "### 3.1 候选 `@type` 清单（未匹配构造型根，按字段集聚类 {} 组）\n\n这些根的字段集覆盖不足 80%（无自动注入资格）；列最近的 typedef 供上游确认，确认后补一行 `@type {{Name}}` 即整根定型。**推断类型**取首成员求解值（可直接作为 `@property` 草稿）；仅近似/弱字符串的字段标 `?`，需业务定真型。聚类同字段集为一行，按根数降序，取前 30 组。\n\n",
         rows.len()
     ));
-    md.push_str("| # | 字段集（根数） | 最近 typedef（覆盖） |\n|---|---|---|\n");
+    md.push_str(
+        "| # | 字段集（根数） | 最近 typedef（覆盖） | 推断类型草稿 |\n|---|---|---|---|\n",
+    );
     for (i, (fields, members)) in rows.iter().take(30).enumerate() {
         let mut cand: Vec<(usize, &String, usize)> = typedefs
             .iter()
@@ -454,12 +458,37 @@ pub(crate) fn render_jsdoc_suggestions(
                 .join("；")
         };
         let fs = fields.iter().cloned().collect::<Vec<_>>().join(", ");
+        // Inferred field types from the FIRST member's solved field slots —
+        // paste-ready @property drafts for upstream confirmation. A field
+        // whose slot is missing or fell to the weak string carries a `?`
+        // (the inference had no real opinion).
+        let (m_owner, m_root) = members[0].split_once("::").unwrap_or(("", ""));
+        let mut draft: Vec<String> = Vec::new();
+        for f in fields.iter().take(8) {
+            let path = format!("{m_root}.{f}");
+            let ty = res
+                .slots
+                .iter()
+                .position(|s| {
+                    s.owner == m_owner
+                        && matches!(s.role, crate::infer::typing::SlotRole::Field)
+                        && s.name == path
+                })
+                .and_then(|i| ty_to_jsdoc(&solved[i]))
+                .filter(|t| t != "string" && t != "string|null")
+                .unwrap_or_else(|| "?".to_string());
+            draft.push(format!("{f}:{ty}"));
+        }
+        if fields.len() > 8 {
+            draft.push(format!("…(+{})", fields.len() - 8));
+        }
         md.push_str(&format!(
-            "| {} | `{}`（{}） | {} |\n",
+            "| {} | `{}`（{}） | {} | `{}` |\n",
             i + 1,
             clip(&fs, 70),
             clip(&members[0], 60),
-            cand_txt
+            cand_txt,
+            clip(&draft.join(", "), 90)
         ));
     }
     md.push('\n');

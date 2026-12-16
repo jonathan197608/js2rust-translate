@@ -59,6 +59,24 @@ pub(super) fn translate_identifier(
         Some(VarKind::TypedStruct { .. }) => {
             return Ok(JsValue::new(ctx.rust_name(name), JsType::OptStruct));
         }
+        // P3-3b: a boundary-struct local — bare use is the Option<S_..>
+        // itself: truthiness = is_some (JS null/undefined read falsy); member
+        // access resolves through finish_chain's BoundaryStruct arm.
+        Some(VarKind::BoundaryStruct { .. }) => {
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::OptStruct));
+        }
+        // P3-3c-2 (ident payloads): a transport-row payload local — the
+        // ownED struct value. A JS object literal is always truthy;
+        // JSON.stringify(x) serializes through serde (the stringify
+        // fallback); the transport call passes `&x` at its own arm.
+        Some(VarKind::PayloadStruct { .. }) => {
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::Struct).with_always_truthy());
+        }
+        // P3-3c: a generic transport payload (`&P`) — only JSON.stringify
+        // consumes it; the value passes as the reference itself.
+        Some(VarKind::GenericSer) => {
+            return Ok(JsValue::new(ctx.rust_name(name), JsType::GenSer));
+        }
         // Closure parameter over a struct list 鈥?inside the predicate the
         // parameter is a reference to the element; bare use only happens
         // inside the predicate body which we translate separately, but map
@@ -315,6 +333,16 @@ pub(super) fn translate_identifier_synthetic(
         Some(VarKind::TypedStruct { .. }) => {
             Ok(JsValue::new(ctx.rust_name(name), JsType::OptStruct))
         }
+        // P3-3b — see the sibling above.
+        Some(VarKind::BoundaryStruct { .. }) => {
+            Ok(JsValue::new(ctx.rust_name(name), JsType::OptStruct))
+        }
+        // P3-3c-2 (ident payloads) — see the sibling above.
+        Some(VarKind::PayloadStruct { .. }) => {
+            Ok(JsValue::new(ctx.rust_name(name), JsType::Struct).with_always_truthy())
+        }
+        // P3-3c — see the sibling above.
+        Some(VarKind::GenericSer) => Ok(JsValue::new(ctx.rust_name(name), JsType::GenSer)),
         Some(VarKind::ClosureElemRef { .. }) => {
             // See the sibling above: always present, always truthy.
             Ok(JsValue::new(ctx.rust_name(name), JsType::Struct).with_always_truthy())

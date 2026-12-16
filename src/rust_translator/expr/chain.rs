@@ -619,6 +619,125 @@ pub(super) fn finish_chain(
             }
             Err(unsupported("member_on_typed_entry", ctx, expr))
         }
+        // P3-3b: a boundary-struct local — `x?.province` on the
+        // `Option<S_..>` slot. Single static field only; the field's type
+        // comes from the process-wide boundary tables (typing artifact),
+        // never a schema walk. Optional fields read through
+        // `and_then(|x| x.f.clone())` (Option<String> flattens); a
+        // non-optional one maps the Option once (`map(|x| x.f.clone())`).
+        //
+        // P3-3c-2 (C2): multi-link chains — nested structs, array indexes
+        // and string bracket keys on struct/map fields — walk through
+        // `boundary_struct_chain` (same step-adapter idioms as the
+        // projection engine, table-driven by the artifact field types).
+        // The four single-field P3-3b shapes keep their EXACT historical
+        // emission (A/B byte-neutrality for the flipped S rows); every
+        // other shape is new surface and fails closed until the golang-row
+        // flip materializes its consumers.
+        Some(VarKind::BoundaryStruct { name }) => {
+            let name = name.clone();
+            if links.len() == 1 {
+                if let ChainLink::Field(f) = &links[0] {
+                    if let Some(fields) = crate::boundary_sig::boundary_field_table(&name) {
+                        if let Some(ty_text) = fields.get(f) {
+                            // The struct DEF spells fields with
+                            // boundary_emit's `field_ident` (raw names —
+                            // `OrderState` stays `OrderState`); the read
+                            // must use the SAME ident or it names a field
+                            // the def never declared (E0609).
+                            let field = crate::boundary_emit::field_ident(f).0;
+                            match ty_text.as_str() {
+                                "Option<String>" => {
+                                    return Ok(JsValue::new(
+                                        format!(
+                                            "{}.as_ref().and_then(|x| x.{}.clone())",
+                                            root, field
+                                        ),
+                                        JsType::OptStr,
+                                    ));
+                                }
+                                "Option<i64>" => {
+                                    return Ok(JsValue::new(
+                                        format!(
+                                            "{}.as_ref().and_then(|x| x.{}.clone())",
+                                            root, field
+                                        ),
+                                        JsType::OptNum,
+                                    ));
+                                }
+                                // S2B: a REQUIRED field on the Option<struct>
+                                // slot maps once then materializes the
+                                // default — `unwrap_or_default()` / 0, the
+                                // same absent-value defaults the Value
+                                // domain always used (`u(..).unwrap_or("")`).
+                                // The emitted code is a plain `String`/i64,
+                                // so the declared JsType is true (the pre-fix
+                                // `map(..)`-only emission handed an
+                                // Option<String> to a Str-typed consumer).
+                                "String" => {
+                                    return Ok(JsValue::new(
+                                        format!(
+                                            "{}.as_ref().map(|x| x.{}.clone()).unwrap_or_default()",
+                                            root, field
+                                        ),
+                                        JsType::Str,
+                                    ));
+                                }
+                                "i64" => {
+                                    return Ok(JsValue::new(
+                                        format!(
+                                            "{}.as_ref().map(|x| x.{}).unwrap_or(0)",
+                                            root, field
+                                        ),
+                                        JsType::Num,
+                                    ));
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+            boundary_struct_chain(root, &name, links, ctx, expr)
+        }
+        // P3-3c-2 (ident payloads): a payload-struct local's field reads —
+        // the root is the ownED struct (NOT Option-wrapped), so the leaf is
+        // a direct typed access. Single static fields only; deeper chains
+        // and nested structs are not in the claim surface (whole-literal
+        // payloads have no field consumers besides stringify) and fail
+        // closed.
+        Some(VarKind::PayloadStruct { name }) => {
+            let name = name.clone();
+            if links.len() == 1 {
+                if let ChainLink::Field(f) = &links[0] {
+                    if let Some(fields) = crate::boundary_sig::boundary_field_table(&name) {
+                        if let Some(ty_text) = fields.get(f) {
+                            let field = crate::boundary_emit::field_ident(f).0;
+                            let js = match ty_text.as_str() {
+                                "Option<String>" => {
+                                    (format!("{root}.{field}.clone()"), JsType::OptStr)
+                                }
+                                "Option<i64>" => {
+                                    (format!("{root}.{field}.clone()"), JsType::OptNum)
+                                }
+                                "String" => (format!("{root}.{field}.clone()"), JsType::Str),
+                                "i64" => (format!("{root}.{field}"), JsType::Num),
+                                "bool" => (format!("{root}.{field}"), JsType::Bool),
+                                "f64" => (format!("{root}.{field}"), JsType::Float),
+                                _ => {
+                                    return Err(unsupported("member_on_payload_struct", ctx, expr));
+                                }
+                            };
+                            return Ok(JsValue::new(js.0, js.1));
+                        }
+                    }
+                }
+            }
+            Err(unsupported("member_on_payload_struct", ctx, expr))
+        }
+        // P3-3c: a generic transport payload has no member surface — only
+        // `JSON.stringify(x)` consumes it (single supported sink).
+        Some(VarKind::GenericSer) => Err(unsupported("member_on_generic_payload", ctx, expr)),
         // Closure parameter over Vec<String> — `d.length` etc. inside a
         // find predicate; member access on the string element is not needed
         // by the corpus (only `d === code` comparisons), reject.
@@ -1094,6 +1213,231 @@ pub(super) fn finish_chain(
         // `find_recv_type`: routes/118 protocolConfig, func/user_control
         // ExamineConfig.businessTypeMapping.find).
         None => chain_undefined_root(js_root, links, ctx),
+    }
+}
+
+// ============================================================================
+// P3-3c-2: boundary-struct chains (C2 full depth)
+// ============================================================================
+
+/// The leaf kind of an accumulated boundary-chain value. Every value the
+/// walker holds is `Option<leaf>` (the var binding starts `Option<S>` and
+/// each step re-wraps), so a bare struct/array/map only appears as the
+/// innermost shape here.
+#[derive(Debug, Clone)]
+enum BoundLeaf {
+    Struct(String),
+    Vec(Box<BoundLeaf>),
+    MapV(Box<BoundLeaf>),
+    /// A scalar leaf, with its Clone-vs-Copy materialisation flag.
+    Scalar(BoundScalar),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoundScalar {
+    Str,
+    I64,
+    F64,
+    Bool,
+}
+
+impl BoundScalar {
+    /// `true` when moving a value of this kind needs no `.clone()` (the
+    /// Copy kinds; String/Vec/struct/map leaves clone inside the adapter).
+    fn is_copy(self) -> bool {
+        !matches!(self, BoundScalar::Str)
+    }
+}
+
+/// Map an artifact `Shape` (already Option-unwrapped by the step adapter)
+/// to the chain's leaf kind. Every scalar kind the boundary tables carry is
+/// structural; `Dynamic`/`Unstructured` never reach here (the field table
+/// only holds complete-struct fields).
+fn bound_leaf_of_shape(shape: &crate::boundary_sig::Shape) -> Result<BoundLeaf, String> {
+    use crate::boundary_sig::Shape;
+    Ok(match shape {
+        Shape::Struct(s) => BoundLeaf::Struct(s.clone()),
+        Shape::Arr(inner) => BoundLeaf::Vec(Box::new(bound_leaf_of_shape(inner)?)),
+        Shape::MapV(inner) => BoundLeaf::MapV(Box::new(bound_leaf_of_shape(inner)?)),
+        Shape::Scalar(crate::boundary_sig::ScalarKind::I64) => BoundLeaf::Scalar(BoundScalar::I64),
+        Shape::Scalar(crate::boundary_sig::ScalarKind::F64) => BoundLeaf::Scalar(BoundScalar::F64),
+        Shape::Scalar(crate::boundary_sig::ScalarKind::Str) => BoundLeaf::Scalar(BoundScalar::Str),
+        Shape::Scalar(crate::boundary_sig::ScalarKind::Bool) => {
+            BoundLeaf::Scalar(BoundScalar::Bool)
+        }
+        Shape::Scalar(crate::boundary_sig::ScalarKind::Unit) => {
+            return Err("unit-typed leaf".to_string());
+        }
+        Shape::Opt(_) => return Err("double-Option shape".to_string()),
+        Shape::Dynamic | Shape::Unstructured => {
+            return Err("dynamic/un-derivable shape".to_string());
+        }
+    })
+}
+
+/// Deep member chain on a boundary-struct local (P3-3c-2 / C2): nested
+/// structs, array indexes (`x.f?.[0]?.g`), string bracket keys on struct
+/// fields and dynamic keys on `Map<..>` fields. Step typing is
+/// table-driven: each Field link resolves in the process-wide boundary
+/// field table of the CURRENT struct and its artifact type drives the
+/// Option adapter — the same idioms the projection engine uses
+/// (`as_ref().and_then(..)` for optional fields, `as_deref().and_then(|v|
+/// v.get(i)).cloned()` for element reads). Nothing demotes into the Value
+/// domain: a shape the tables cannot type is a hard error.
+pub(super) fn boundary_struct_chain(
+    root: &str,
+    struct_name: &str,
+    links: Vec<ChainLink>,
+    ctx: &RouteCtx,
+    expr: &Expression,
+) -> Result<JsValue, TranslateError> {
+    if links.is_empty() {
+        // A bare identifier reached the chain walker — the identifier path
+        // owns that (OptStruct value), not this arm.
+        return Err(unsupported("boundary_chain_empty", ctx, expr));
+    }
+
+    // Trailing `.length` / `.size` — resolve the prefix chain, then read
+    // the length off the resulting leaf (JS `undefined` counts as 0; the
+    // corpus guards every such read with a falsy test).
+    if let Some(ChainLink::Field(name)) = links.last() {
+        if name == "length" && links.len() >= 2 {
+            let prefix = links[..links.len() - 1].to_vec();
+            let base = boundary_struct_chain(root, struct_name, prefix, ctx, expr)?;
+            return match base.ty {
+                JsType::OptList | JsType::OptStrArr => Ok(JsValue::new(
+                    format!("{}.as_ref().map_or(0, |v| v.len() as i64)", base.code),
+                    JsType::Num,
+                )),
+                JsType::OptStr => Ok(JsValue::new(
+                    format!("{}.map_or(0, |s| s.len() as i64)", base.code),
+                    JsType::Num,
+                )),
+                _ => Err(unsupported("boundary_length_on_leaf", ctx, expr)),
+            };
+        }
+    }
+
+    let mut code = root.to_string();
+    let mut leaf = BoundLeaf::Struct(struct_name.to_string());
+
+    for (i, link) in links.iter().enumerate() {
+        match (link, &leaf) {
+            (ChainLink::Field(f), BoundLeaf::Struct(s)) => {
+                let fields = crate::boundary_sig::boundary_field_table(s)
+                    .ok_or_else(|| unsupported("boundary_chain_struct_unresolved", ctx, expr))?;
+                let ty_text = fields.get(f).ok_or_else(|| {
+                    TranslateError::unsupported(
+                        "boundary_chain_field",
+                        format!("`{s}.{f}` has no typed access path (struct `{s}`, link {i})"),
+                    )
+                })?;
+                let shape = crate::boundary_sig::Shape::parse(ty_text);
+                // Same ident rule as the struct def (field_ident — raw
+                // names), NOT rust_ident's snake-casing.
+                let field = crate::boundary_emit::field_ident(f).0;
+                match shape {
+                    crate::boundary_sig::Shape::Opt(ref inner) => {
+                        // Optional field: the and_then adapter flattens the
+                        // field's own Option into the chain's.
+                        let inner_leaf = bound_leaf_of_shape(inner).map_err(|why| {
+                            TranslateError::unsupported(
+                                "boundary_chain_shape",
+                                format!("`{s}.{f}`: {why}"),
+                            )
+                        })?;
+                        let owned = if matches!(inner_leaf, BoundLeaf::Scalar(k) if k.is_copy()) {
+                            String::new()
+                        } else {
+                            ".clone()".to_string()
+                        };
+                        code = format!("{}.as_ref().and_then(|x| x.{field}{owned})", code);
+                        leaf = inner_leaf;
+                    }
+                    ref other => {
+                        // Non-optional field: map wraps the value in the
+                        // chain's own Option once.
+                        let inner_leaf = bound_leaf_of_shape(other).map_err(|why| {
+                            TranslateError::unsupported(
+                                "boundary_chain_shape",
+                                format!("`{s}.{f}`: {why}"),
+                            )
+                        })?;
+                        let owned = if matches!(inner_leaf, BoundLeaf::Scalar(k) if k.is_copy()) {
+                            String::new()
+                        } else {
+                            ".clone()".to_string()
+                        };
+                        code = format!("{}.as_ref().map(|x| x.{field}{owned})", code);
+                        leaf = inner_leaf;
+                    }
+                }
+            }
+            (ChainLink::Index(idx), BoundLeaf::Vec(elem)) => {
+                let access = vec_index_access(*idx);
+                let owned = match **elem {
+                    BoundLeaf::Scalar(k) if k.is_copy() => ".copied()",
+                    _ => ".cloned()",
+                };
+                code = format!("{}.as_deref().and_then(|v| v.{access}){owned}", code);
+                leaf = (**elem).clone();
+            }
+            (ChainLink::KeyDyn(_), _) => {
+                // Dynamic keys on a boundary `Map<..>` leaf await the W3
+                // inference batch (dyn-key read recording); the key
+                // expression's payload form (String vs &str) needs its
+                // typed accessor decided together with the Map leaf arms.
+                return Err(TranslateError::unsupported(
+                    "boundary_chain_dynamic_key",
+                    format!("dynamic key (link {i}) on a boundary leaf - pending dyn-key evidence"),
+                ));
+            }
+            (ChainLink::Field(_), other) => {
+                return Err(TranslateError::unsupported(
+                    "boundary_chain_field_on_leaf",
+                    format!("a field access (link {i}) on leaf {:?}", other),
+                ));
+            }
+            (ChainLink::Index(_), other) => {
+                return Err(TranslateError::unsupported(
+                    "boundary_chain_index_on_leaf",
+                    format!("an index read (link {i}) on leaf {:?}", other),
+                ));
+            }
+        }
+    }
+
+    // Terminal JsType: the leaf decides what the consumers see.
+    match leaf {
+        BoundLeaf::Scalar(BoundScalar::Str) => Ok(JsValue::new(code, JsType::OptStr)),
+        BoundLeaf::Scalar(BoundScalar::I64) => Ok(JsValue::new(code, JsType::OptNum)),
+        BoundLeaf::Scalar(BoundScalar::F64) => Err(TranslateError::unsupported(
+            "boundary_chain_f64_leaf",
+            "an f64 leaf has no bounded JsType carrier - audit at row flip",
+        )),
+        BoundLeaf::Scalar(BoundScalar::Bool) => {
+            // JS falsy semantics on a possibly-absent bool (`!resp.ok`):
+            // undefined reads false — the projection engine's bool-leaf rule.
+            Ok(JsValue::new(
+                format!("{}.unwrap_or(false)", code),
+                JsType::Bool,
+            ))
+        }
+        BoundLeaf::Struct(_) => Ok(JsValue::new(code, JsType::OptStruct)),
+        BoundLeaf::Vec(inner) => match *inner {
+            BoundLeaf::Scalar(BoundScalar::Str) => Ok(JsValue::new(code, JsType::OptStrArr)),
+            BoundLeaf::Struct(_) => Ok(JsValue::new(code, JsType::OptList)),
+            other => Err(TranslateError::unsupported(
+                "boundary_chain_list_leaf",
+                format!("list leaf {:?} is not a boundary call-site type", other),
+            )),
+        },
+        // A bare Map leaf reached as a chain TERMINAL — the consumption
+        // arms land with the W3 (dyn-key) batch; fail closed until then.
+        BoundLeaf::MapV(inner) => Err(TranslateError::unsupported(
+            "boundary_chain_map_leaf",
+            format!("a bare Map leaf ({inner:?}) has no chain consumer yet - pending W3 batch"),
+        )),
     }
 }
 

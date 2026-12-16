@@ -206,13 +206,34 @@ fn logical_or(
             // as_ref and keep JS truthy semantics: None or "" -> rhs.
             // JS only treats "" as falsy in the string case; Option<String>
             // None is the JS null/undefined case.
-            Ok(JsValue::new(
-                format!(
-                    "{}.as_ref().map_or_else(|| {{ {}.to_string() }}, |s| if s.is_empty() {{ {}.to_string() }} else {{ s.to_string() }})",
-                    lhs.code, rhs.code, rhs.code
-                ),
-                JsType::Str,
-            ))
+            //
+            // S1b: an AWAITED fallback (`phoneObj?.realname_order_code || await
+            // newID()`, routes/30) cannot ride the map_or_else closures —
+            // `.await` is only legal at the surrounding async-fn level
+            // (E0728). Hoist the call to a block-level `let` (eager
+            // evaluation — exactly the `(OptStr, OptStr)` `.or` precedent,
+            // which has always awaited unconditionally) and move clones of
+            // the bound value into both closure arms.
+            if rhs.code.contains(".await") {
+                let fb = "js_logical_await_fb";
+                Ok(JsValue::new(
+                    format!(
+                        "{{ let {fb} = {rhs_code}; {lhs}.as_ref().map_or_else(|| {fb}.clone(), |s| if s.is_empty() {{ {fb}.to_string() }} else {{ s.to_string() }}) }}",
+                        lhs = lhs.code,
+                        rhs_code = rhs.code,
+                        fb = fb,
+                    ),
+                    JsType::Str,
+                ))
+            } else {
+                Ok(JsValue::new(
+                    format!(
+                        "{}.as_ref().map_or_else(|| {{ {}.to_string() }}, |s| if s.is_empty() {{ {}.to_string() }} else {{ s.to_string() }})",
+                        lhs.code, rhs.code, rhs.code
+                    ),
+                    JsType::Str,
+                ))
+            }
         }
         (JsType::OptStr, JsType::OptStr) => {
             // `.clone()` on the LHS too: `Option::or` consumes `self`,
@@ -300,6 +321,30 @@ fn logical_or(
                 lhs.opt_str_ref(),
                 rhs.code,
                 rhs.code
+            ),
+            JsType::Str,
+        )),
+        // `strLocal || optStrChain` (ai.js getAIOfferList task-164:
+        // `code = code || order.myself?.code || ""`). Without this arm
+        // the pair fell into the L3 VALUE fallback, whose Json-typed
+        // product the Str-assignment sink then SERIALIZED
+        // (`serde_json::to_string(Value::String)`) — code came out with
+        // JSON quotes around it and every GraphQL/SQL splice of it was
+        // corrupted. String-domain or: lhs when non-empty, else the
+        // chain's extraction; a non-string leaf on the chain reads as
+        // "" (the same falsy-coercion the (Str, OptJson) assignment
+        // arm established) — the corpus chains here are string leaves
+        // (order codes).
+        (JsType::Str, JsType::OptStr) => Ok(JsValue::new(
+            // `map_or_else` unifies BOTH Option carriers: an owned
+            // Option<String> binds `s: &String` and a borrowed chain
+            // Option<&str> binds `s: &str` — `s.to_string()` covers both,
+            // where `.clone().unwrap_or_default()` on a borrowed chain is a
+            // Copy no-op that yields a bare &str (type mismatch in the if
+            // arms, routes/189 approverId || order.myself?.a_supervisor).
+            format!(
+                "if !{}.is_empty() {{ {}.to_string() }} else {{ {}.map_or_else(String::new, |s| s.to_string()) }}",
+                lhs.code, lhs.code, rhs.code
             ),
             JsType::Str,
         )),
@@ -619,6 +664,23 @@ fn logical_coalesce(lhs: JsValue, rhs: JsValue) -> Result<JsValue, TranslateErro
             format!("{}.clone().unwrap_or({})", lhs.code, rhs.code),
             JsType::Num,
         )),
+        // X7 extension (batch 6, routes/73 `ZDOrder?.["statusAt"] ??
+        // order.import.status_at`): BOTH sides nullable — the JS value stays
+        // nullable (`a ?? b` answers None only when b is nullish too), so the
+        // result is still OptStr; None falls through to the rhs Option.
+        (JsType::OptStr, JsType::OptStr) if !lhs.borrowed_str && !rhs.borrowed_str => Ok(
+            JsValue::new(format!("{}.or({})", lhs.code, rhs.code), JsType::OptStr),
+        ),
+        // A borrowed lhs/rhs (chain reads tied to a root local) cannot move;
+        // materialize owned first, the fallback arm of `or` still consumes the
+        // other Option as-is.
+        (JsType::OptStr, JsType::OptStr) => Ok(JsValue::new(
+            format!(
+                "{}.map(|s| s.to_string()).or({}.map(|s| s.to_string()))",
+                lhs.code, rhs.code
+            ),
+            JsType::OptStr,
+        )),
         // N38 (routes/118 `orderMap.get(a.protocol_pk) ?? protocolContent
         // .length`): a Map<string,string> lookup coalesced against a NUMERIC
         // default, then used arithmetically (`-`) by the sort comparator. JS
@@ -684,6 +746,19 @@ fn logical_coalesce(lhs: JsValue, rhs: JsValue) -> Result<JsValue, TranslateErro
                 lhs.code, rhs.code
             ),
             JsType::Str,
+        )),
+        // P0-4a: Value ?? Value (sync.js filterParams `obj ?? {}` — an
+        // optional Json lib param materialized as an owned Value). The
+        // carrying convention is Null = null/undefined, so `is_null()` is
+        // exactly the JS nullish test (0/false/"" stay present — `??` never
+        // fires for them). The lhs clone keeps the local usable after the
+        // expression (same reuse rationale as the OptStr arms).
+        (JsType::Json, JsType::Json) => Ok(JsValue::new(
+            format!(
+                "if {}.is_null() {{ {} }} else {{ {}.clone() }}",
+                lhs.code, rhs.code, lhs.code
+            ),
+            JsType::Json,
         )),
         _ => Err(TranslateError::unsupported(
             "logical_coalesce_types",
